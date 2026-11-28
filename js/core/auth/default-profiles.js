@@ -17,6 +17,7 @@ const DEFAULT_PROFILE_IDS=Object.freeze({
   MANAGER:'profile-manager',
   SUPERVISOR:'profile-supervisor',
   CASHIER:'profile-cashier',
+  CASHIER_CANCEL:'profile-cashier-cancel',
   OPERATOR:'profile-operator',
   WAITER:'profile-waiter',
   KITCHEN:'profile-kitchen',
@@ -26,6 +27,15 @@ const DEFAULT_PROFILE_IDS=Object.freeze({
   DELIVERY:'profile-delivery',
   READ_ONLY:'profile-read-only'
 });
+
+const CASHIER_PERMISSIONS=Object.freeze(unique([
+    'sales.view','sales.create',
+    'returns.view','returns.manage',
+    'cash.view','cash.open','cash.close','cash.supply','cash.withdraw',
+    'customers.view','customers.manage','products.view',
+    'restaurant.access','restaurant.orders.view','restaurant.orders.create','restaurant.orders.cancel',
+    'restaurant.orders.edit','restaurant.sessions.cancel'
+  ]));
 
 const DEFAULT_PROFILE_PERMISSIONS=Object.freeze({
   ADMINISTRATOR:Object.freeze([...STAFF_PERMISSION_IDS]),
@@ -47,14 +57,9 @@ const DEFAULT_PROFILE_PERMISSIONS=Object.freeze({
     ]
   ).filter(id=>id!=='cash.manage')),
 
-  CASHIER:Object.freeze(unique([
-    'sales.view','sales.create',
-    'returns.view','returns.manage',
-    'cash.view','cash.open','cash.close','cash.supply','cash.withdraw',
-    'customers.view','customers.manage','products.view',
-    'restaurant.access','restaurant.orders.view','restaurant.orders.create','restaurant.orders.cancel',
-    'restaurant.orders.edit','restaurant.sessions.cancel'
-  ])),
+  CASHIER:Object.freeze(CASHIER_PERMISSIONS),
+  // Perfil opcional e editavel: Caixa + cancelamento de vendas concluidas.
+  CASHIER_CANCEL:Object.freeze(unique(CASHIER_PERMISSIONS,['sales.cancel'])),
   OPERATOR:Object.freeze(unique([
     'sales.view','sales.create','returns.view',
     'customers.view','customers.manage','products.view'
@@ -98,6 +103,7 @@ const definitions=[
   ['MANAGER','Gerente','gerente','manager',true],
   ['SUPERVISOR','Supervisor','supervisor','supervisor',true],
   ['CASHIER','Caixa','caixa','cashier',true],
+  ['CASHIER_CANCEL','Caixa com cancelamento','caixa-com-cancelamento','cashier-cancel',false],
   ['OPERATOR','Operador de PDV','operador-pdv','operator',true],
   ['WAITER','Garçom / Atendente','garcom-atendente','waiter',true],
   ['KITCHEN','Cozinha / Produção','cozinha-producao','kitchen',true],

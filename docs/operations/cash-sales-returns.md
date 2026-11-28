@@ -16,6 +16,12 @@ A busca do Balcão, a busca da página **Produtos** e a busca da página **Clien
 
 Vendas podem ser suspensas e retomadas. Cancelamento de venda concluída exige permissão/motivo e gera os efeitos de reversão pelo EventBus/outbox, sem apagar o documento original.
 
+### Quem pode cancelar venda
+
+- **Venda aberta ou suspensa (Cancelar venda, F4, no Balcão):** qualquer perfil que pode vender (`sales.create`), inclusive o **Caixa** padrão. É só o descarte do rascunho; não há caixa, estoque, crédito ou comissão a estornar. O motivo continua obrigatório.
+- **Venda concluída:** exige `sales.cancel` (Gerente, Supervisor e Administrador). Em **Vendas → Últimas vendas → detalhe da venda**, o botão **Cancelar venda** aparece somente para quem tem essa permissão, pede o motivo e estorna estoque, caixa, crédito do cliente e comissão. A venda permanece no histórico como cancelada.
+- **Perfil opcional "Caixa com cancelamento":** idêntico ao Caixa padrão acrescido de `sales.cancel`. Para dar essa permissão a um operador de caixa, atribua este perfil ao usuário em **Acesso**. O perfil Caixa padrão continua protegido e sem `sales.cancel`. O perfil opcional é editável e é criado por migração em instalações existentes, sem alterar usuários nem perfis personalizados.
+
 ## Devolução
 
 Abra **Devolução (F11)**, pesquise uma venda concluída, carregue os detalhes, selecione itens/quantidades, informe o motivo e a forma de reembolso e confirme. A interface calcula o total selecionado e considera devoluções anteriores para mostrar somente a quantidade ainda disponível.

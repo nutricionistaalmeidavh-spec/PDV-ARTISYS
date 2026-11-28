@@ -157,6 +157,29 @@ function runComandaWorkflowMigrations(db,now=()=>new Date().toISOString()){
   });
 }
 
+const CASHIER_CANCEL_SCHEMA_VERSION=37;
+const CASHIER_CANCEL_MIGRATION_NAME='cashier_cancel_optional_profile_v37';
+// Instalacoes existentes ganham o perfil opcional "Caixa com cancelamento".
+// Nao altera o perfil Caixa protegido nem usuarios, e nao sobrescreve perfil
+// personalizado com mesmo nome/slug.
+function runCashierCancelProfileMigration(db,now=()=>new Date().toISOString()){
+  if(!db)throw new TypeError('Database is required.');
+  return withTransaction(db,()=>{
+    if(db.prepare('SELECT 1 FROM schema_migrations WHERE version=?').get(CASHIER_CANCEL_SCHEMA_VERSION))return CASHIER_CANCEL_SCHEMA_VERSION;
+    const profile=DEFAULT_PROFILES.find(item=>item.id===DEFAULT_PROFILE_IDS.CASHIER_CANCEL);
+    const ts=now();
+    db.prepare(`INSERT OR IGNORE INTO profiles(id,name,slug,system_key,protected,active,created_at,updated_at)
+      VALUES(?,?,?,?,0,1,?,?)`).run(profile.id,profile.name,profile.slug,profile.systemKey,ts,ts);
+    if(db.prepare('SELECT 1 FROM profiles WHERE id=?').get(profile.id)){
+      const insert=db.prepare('INSERT OR IGNORE INTO profile_permissions(profile_id,permission_id,created_at) VALUES(?,?,?)');
+      for(const permission of profile.permissions)insert.run(profile.id,permission,ts);
+    }
+    db.prepare('INSERT INTO schema_migrations(version,name,applied_at) VALUES(?,?,?)')
+      .run(CASHIER_CANCEL_SCHEMA_VERSION,CASHIER_CANCEL_MIGRATION_NAME,ts);
+    return CASHIER_CANCEL_SCHEMA_VERSION;
+  });
+}
+
 module.exports={
   CANONICAL_ACCESS_SCHEMA_VERSION,
   CANONICAL_ACCESS_MIGRATION_NAME,
@@ -165,5 +188,7 @@ module.exports={
   CASHIER_COMMANDS_SCHEMA_VERSION,
   CASHIER_COMMAND_PERMISSIONS,
   runComandaWorkflowMigrations,
-  COMANDA_WORKFLOW_SCHEMA_VERSION
+  COMANDA_WORKFLOW_SCHEMA_VERSION,
+  runCashierCancelProfileMigration,
+  CASHIER_CANCEL_SCHEMA_VERSION
 };
