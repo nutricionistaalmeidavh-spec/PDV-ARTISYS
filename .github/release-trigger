@@ -1,11 +1,11 @@
 ArtiSys PDV Windows release trigger
-requested_for=publish-customer-product-permanent-delete-reactivation-p1-p2
-requested_at=2026-11-17
+requested_for=publish-caixa-cancelar-venda-perfil-caixa-com-cancelamento
+requested_at=2026-11-28
 target_platform=windows-x64
-expected_next_stable_version=2.0.18
-source_main_sha=af620a0d7e96f8c09e8375f5abf19376cfd061f0
-changes=PR-214-permanent-physical-delete-with-safeguards-product-inactive-reactivation-panel-duplication-dialog-stock-live-refresh-checkout-inline-command-cancellation-cardapio-qr-access
-reason=client-requested-P1-P2-complete-main-verify-and-windows-smoke-green
+expected_next_stable_version=auto
+source_main_sha=d141bcb4a157b1d4909b56218851052584f5bb60
+changes=PR-228-caixa-cancela-venda-aberta-suspensa-sem-403-botao-cancelar-venda-concluida-no-detalhe-perfil-opcional-caixa-com-cancelamento-migracao-v37
+reason=client-requested-jamily-caixa-cancelar-venda-main-verify-green
 constraints=non-fiscal-local-first-open-source-no-mandatory-paid-services-preserve-sales-stocks-history-offline-first
 requires=full-verify-windows-build-signature-manifest-updater-metadata-qa-before-release
 publish=stable-github-release-if-and-only-if-all-workflow-gates-pass
