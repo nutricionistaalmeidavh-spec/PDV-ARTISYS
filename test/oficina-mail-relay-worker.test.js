@@ -108,3 +108,14 @@ test('Almoxarifado email is not sent unless the Central authorizes the product',
   assert.equal(sent,0);
  }finally{globalThis.fetch=originalFetch;}
 });
+
+test('PetShop: email automático contém código, instruções, instalador e PDF corretos',async()=>{
+ const original=globalThis.fetch, sent=[];
+ try{
+  globalThis.fetch=async()=>Response.json({authorized:true,product:'PETSHOP'});
+  const payload={email:'petshop@example.com',licenseId:'license-petshop-123',product:'PETSHOP',code:'123456',codeExpiresAt:new Date(Date.now()+172800000).toISOString(),issuedAt:new Date().toISOString(),signature:'a'.repeat(64)};
+  const response=await worker.fetch(new Request('https://oficina-mail.artisys.dev/welcome-petshop',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify(payload)}),{EMAIL:{send:async(m)=>sent.push(m)}});
+  assert.equal(response.status,202);assert.equal(sent.length,1);assert.equal(sent[0].to,payload.email);
+  assert.match(sent[0].text,/123456/);assert.match(sent[0].text,/\/download\/petshop/);assert.match(sent[0].text,/\/manual\/petshop\.pdf/);
+ }finally{globalThis.fetch=original;}
+});
