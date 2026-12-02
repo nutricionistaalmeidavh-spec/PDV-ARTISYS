@@ -41,7 +41,7 @@ export default {async fetch(request,env){
       return json({accepted:true},202);
     }catch{return json({error:'Delivery unavailable'},503)}
   }
-  if(url.pathname==='/welcome'||url.pathname==='/welcome-almoxarifado'){
+  if(['/welcome','/welcome-almoxarifado','/welcome-petshop'].includes(url.pathname)){
     if(request.method!=='POST')return json({error:'Method not allowed'},405);
     if(!String(request.headers.get('content-type')||'').startsWith('application/json'))
       return json({error:'Invalid content type'},415);
@@ -50,8 +50,8 @@ export default {async fetch(request,env){
     const {email,licenseId,code,codeExpiresAt,issuedAt,signature}=payload||{};
     // Sem campo 'product' mantém a compatibilidade dos tickets existentes da Loja Roupas.
     const product=payload?.product==null?'LOJA_ROUPAS':String(payload.product);
-    if(product!=='LOJA_ROUPAS'&&product!=='ALMOXARIFADO')return json({error:'Unsupported product'},400);
-    if((product==='ALMOXARIFADO')!==(url.pathname==='/welcome-almoxarifado'))return json({error:'Incorrect welcome route for product'},400);
+    if(!['LOJA_ROUPAS','ALMOXARIFADO','PETSHOP'].includes(product))return json({error:'Unsupported product'},400);
+    if(url.pathname!==({LOJA_ROUPAS:'/welcome',ALMOXARIFADO:'/welcome-almoxarifado',PETSHOP:'/welcome-petshop'}[product]))return json({error:'Incorrect welcome route for product'},400);
     if(typeof email!=='string'||email.length>254||!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)||
        typeof licenseId!=='string'||!/^[A-Za-z0-9_-]{3,128}$/.test(licenseId)||
        !/^[0-9]{6}$/.test(String(code||''))||!/^[a-f0-9]{64}$/i.test(String(signature||''))||
@@ -65,13 +65,19 @@ export default {async fetch(request,env){
         signal:AbortSignal.timeout(6500)});
       if(!check.ok)return json({error:'Authorization rejected'},403);
       const authorization=await check.json();
-      if(authorization?.authorized!==true||(product==='ALMOXARIFADO'&&authorization.product!=='ALMOXARIFADO')||
+      if(authorization?.authorized!==true||(product!=='LOJA_ROUPAS'&&authorization.product!==product)||
          (authorization.product&&authorization.product!==product))
         return json({error:'Authorization rejected'},403);
-      const subject=product==='ALMOXARIFADO'
+      const subject=product==='PETSHOP'?'PetShop ArtiSys | Instalação, licença e manual':product==='ALMOXARIFADO'
         ?'ArtiSys Almoxarifado | Instalação, licença e manual'
         :'Loja Roupas ArtiSys | Instalação, licença e manual';
-      const text=product==='ALMOXARIFADO'?
+      const text=product==='PETSHOP'?
+        'Olá!\\n\\nObrigado por adquirir o PetShop ArtiSys. Seu acesso comercial está liberado.\\n\\n'+
+        'E-mail vinculado: '+email+'\\nCódigo de ativação: '+code+'\\nCódigo válido até: '+codeExpiresAt+
+        '\\n\\nDOWNLOAD DIRETO — Windows 10/11 64 bits:\\nhttps://pdv-artisys.sistema-artisys.workers.dev/download/petshop'+
+        '\\n\\nMANUAL DE INSTALAÇÃO E USO (PDF):\\nhttps://pdv-artisys.sistema-artisys.workers.dev/manual/petshop.pdf'+
+        '\\n\\n1. Baixe e instale no computador principal.\\n2. Abra o aplicativo e informe o e-mail e código acima com internet.\\n3. Cadastre a loja e crie seu usuário e senha local.\\n4. Consulte o manual para cadastrar tutores, pets, serviços, produtos e abrir o caixa.\\n5. Faça backups regulares. Após ativação, a operação é local e offline.'+
+        '\\n\\nO código é de uso único e expira em 48 horas; a validade da licença é independente. O sistema não emite nota fiscal. Não compartilhe o código.\\n\\nSuporte: responda a este e-mail.\\n\\nEquipe ArtiSys':product==='ALMOXARIFADO'?
         'Olá!\n\nObrigado por adquirir o ArtiSys Almoxarifado. Seu acesso comercial está liberado.\n\n'+
         'E-mail vinculado: '+email+
         '\nCódigo de ativação: '+code+
