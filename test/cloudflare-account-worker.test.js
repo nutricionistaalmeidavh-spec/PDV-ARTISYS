@@ -627,3 +627,42 @@ test('Loja Roupas download e manual apontam só para a release comercial mais no
  const noManual=await handleRequest(request('/manual/loja-roupas.pdf'),{LOJA_RELEASE_FETCH:async()=>Response.json([mk('loja-comercial-v1.0.0',all.slice(0,2))])});
  assert.equal(noManual.status,503);
 });
+
+test('PetShop: cadastro envia boas-vindas assinadas e ativação devolve direito offline separado',async()=>{
+ const {handleRequest}=await loadWorker(),e=env(),deliveries=[];
+ const {privateKey}=await crypto.subtle.generateKey({name:'ECDSA',namedCurve:'P-256'},true,['sign','verify']);
+ e.NEXUS_LICENSE_SIGNING_JWK=await crypto.subtle.exportKey('jwk',privateKey);
+ const base='https://github.com/nutricionistaalmeidavh-spec/PetShop/releases/download/petshop-comercial-v0.1.0/';
+ e.PETSHOP_RELEASE_FETCH=async()=>Response.json([{tag_name:'petshop-comercial-v0.1.0',draft:false,prerelease:false,assets:['PetShop-ArtiSys-Comercial-Setup-x64.exe','Manual-PetShop-ArtiSys.pdf'].map(name=>({name,browser_download_url:base+name}))}]);
+ e.MAIL_RELAY_FETCH=async(url,options)=>{
+  assert.equal(url,'https://oficina-mail.artisys.dev/welcome-petshop');
+  deliveries.push(JSON.parse(options.body));
+  const verdict=await handleRequest(request('/v1/license-welcome/relay-authorize',{method:'POST',body:options.body}),e);
+  assert.equal(verdict.status,200);assert.deepEqual(await verdict.json(),{authorized:true,product:'PETSHOP'});
+  return Response.json({accepted:true});
+ };
+ const {cookie}=await login(handleRequest,e),headers=cookieHeaders(cookie);
+ const response=await handleRequest(request('/v1/admin/licenses',{method:'POST',headers,body:JSON.stringify({email:'petshop@example.com',product:'PETSHOP'})}),e);
+ assert.equal(response.status,201);
+ const grant=await response.json();assert.equal(grant.delivery.status,'sent');assert.equal(deliveries.length,1);
+ assert.equal(deliveries[0].code,grant.code);assert.equal(deliveries[0].product,'PETSHOP');
+ const duplicate=await handleRequest(request('/v1/admin/licenses',{method:'POST',headers,body:JSON.stringify({email:grant.email,product:'PETSHOP'})}),e);assert.equal(duplicate.status,409);
+ const pub=await (await handleRequest(request('/v1/petshop/public-key'),e)).json();assert.equal(pub.kty,'EC');assert.equal(pub.d,undefined);
+ const activation=await handleRequest(request('/v1/activation/verify',{method:'POST',body:JSON.stringify({email:grant.email,product:'PETSHOP',installationId:'petshop-pc-001',code:grant.code})}),e);
+ assert.equal(activation.status,200);const {entitlement}=await activation.json();
+ assert.equal(entitlement.payload.product,'PETSHOP');assert.equal(entitlement.payload.installationId,'petshop-pc-001');
+ const key=await crypto.subtle.importKey('jwk',pub,{name:'ECDSA',namedCurve:'P-256'},false,['verify']);
+ assert.equal(await crypto.subtle.verify({name:'ECDSA',hash:'SHA-256'},key,Buffer.from(entitlement.signature,'base64url'),new TextEncoder().encode(JSON.stringify(entitlement.payload))),true);
+ assert.equal((await handleRequest(request('/download/petshop'),e)).headers.get('location'),base+'PetShop-ArtiSys-Comercial-Setup-x64.exe');
+ assert.equal((await handleRequest(request('/manual/petshop.pdf'),e)).headers.get('location'),base+'Manual-PetShop-ArtiSys.pdf');
+ const replay=await handleRequest(request('/v1/license-welcome/relay-authorize',{method:'POST',body:JSON.stringify(deliveries[0])}),e);assert.equal(replay.status,403);
+ const next=await handleRequest(request('/v1/admin/licenses/'+grant.licenseId+'/activation-code',{method:'POST',headers}),e);assert.equal(next.status,201);assert.equal((await next.json()).delivery.status,'sent');
+ assert.equal(e.ACCOUNT_STORE.licenses.length,1);
+});
+test('PetShop: não libera comprador antes de publicar instalador e PDF comerciais',async()=>{
+ const {handleRequest}=await loadWorker(),e=env();
+ e.PETSHOP_RELEASE_FETCH=async()=>Response.json([]);
+ const {cookie}=await login(handleRequest,e);
+ const response=await handleRequest(request('/v1/admin/licenses',{method:'POST',headers:cookieHeaders(cookie),body:JSON.stringify({email:'petshop@example.com',product:'PETSHOP'})}),e);
+ assert.equal(response.status,503);assert.equal(e.ACCOUNT_STORE.licenses.length,0);
+});
