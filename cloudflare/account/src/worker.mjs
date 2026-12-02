@@ -577,7 +577,7 @@ th{font-size:12px;text-transform:uppercase;letter-spacing:.04em;color:#71717a}.m
     <div id="released" class="result">
       <div class="hint">Código de ativação</div>
       <div id="released-code" class="code"></div>
-      <div class="manual">Consulte o resultado do envio; reemita o código se necessário.</div>
+      <div class="manual">Você envia o código ao cliente quando o envio automático não estiver disponível. Consulte o resultado do envio; reemita o código se necessário.</div>
       <div id="released-expiry" class="hint"></div>
       <p><button type="button" class="secondary" onclick="copyCode()">Copiar código</button></p>
     </div>
