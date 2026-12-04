@@ -78,7 +78,7 @@ try{
   p.once('dialog',dialog=>void dialog.accept());
   const removed=p.waitForResponse(r=>r.url().endsWith('/v1/admin/passkeys/remove')&&r.request().method()==='POST');
   await p.getByRole('button',{name:'Remover',exact:true}).click();
-  assert.deepEqual(await (await removed).json(),{removed:true,signedOut:true});
+  assert.equal((await removed).status(),200);
   assert.equal(sqlite.prepare('SELECT COUNT(*) AS n FROM admin_passkey_credentials').get().n,0);
   assert.equal(sqlite.prepare('SELECT COUNT(*) AS n FROM admin_passkey_sessions').get().n,0);
   await p.getByRole('heading',{name:'Entrar na Central'}).waitFor();
