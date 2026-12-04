@@ -33,7 +33,8 @@
     "qa:e2e:tablet": "node qa/runtime/artisys-qa.mjs run --config qa/artisys-qa.config.json --flow all-pages-audit --environment ci --viewport tablet --output qa-artifacts",
     "qa:web-surfaces": "node --test test/ui-web-surfaces.test.js",
     "build": "node scripts/prepare-cloudflare-account-build.mjs",
-    "test:cloudflare:account": "node --test test/cloudflare-account-worker.test.js test/cloudflare-account-build.test.js",
+    "qa:central:passkeys": "node scripts/qa-central-passkeys.mjs",
+    "test:cloudflare:account": "node --test test/cloudflare-account-worker.test.js test/cloudflare-account-build.test.js test/admin-passkeys.test.js",
     "qa:multi-device": "node qa/multi-device/run.mjs",
     "qa:e2e:delivery-pickup": "node qa/runtime/artisys-qa.mjs run --config qa/artisys-qa.config.json --flow delivery-pickup-operational --environment ci --viewport compactDesktop --output qa-artifacts-delivery-pickup",
     "qa:tutorials:validate": "node scripts/tutorial-videos.mjs validate",
@@ -47,6 +48,7 @@
   "dependencies": {
     "@artisys/printing": "file:vendor/artisys-printing",
     "@artisys/serialport": "file:vendor/artisys-serialport",
+    "@simplewebauthn/server": "13.3.3",
     "bonjour-service": "^1.3.0",
     "electron-updater": "^6.6.2",
     "serialport": "13.0.0",
