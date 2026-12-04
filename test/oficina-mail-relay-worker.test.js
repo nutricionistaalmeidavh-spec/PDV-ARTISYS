@@ -119,3 +119,27 @@ test('PetShop: email automático contém código, instruções, instalador e PDF
   assert.match(sent[0].text,/123456/);assert.match(sent[0].text,/\/download\/petshop/);assert.match(sent[0].text,/\/manual\/petshop\.pdf/);
  }finally{globalThis.fetch=original;}
 });
+
+test('Financeiro recovery relay checks authorization before delivering one-time code',async()=>{
+ const originalFetch=globalThis.fetch,messages=[];
+ const payload={email:'financeiro@example.test',licenseId:'LICENSE-test',challenge:'a'.repeat(64),ticket:'b'.repeat(64),code:'123456'};
+ let authorized=false;
+ globalThis.fetch=async(url,options)=>{
+  assert.match(url,/\/v1\/financeiro\/password-recovery\/relay-authorize$/);
+  assert.equal(options.redirect,'manual');
+  assert.deepEqual(JSON.parse(options.body),payload);
+  return Response.json({authorized});
+ };
+ const req=()=>new Request('https://oficina-mail.artisys.dev/financeiro-recovery',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify(payload)});
+ const env={EMAIL:{send:async msg=>messages.push(msg)}};
+ try{
+  assert.equal((await worker.fetch(req(),env)).status,403);
+  assert.equal(messages.length,0);
+  authorized=true;
+  assert.equal((await worker.fetch(req(),env)).status,202);
+  assert.equal(messages.length,1);
+  assert.equal(messages[0].to,payload.email);
+  assert.match(messages[0].text,/123456/);
+  assert.match(messages[0].text,/15 minutos/);
+ }finally{globalThis.fetch=originalFetch;}
+});
