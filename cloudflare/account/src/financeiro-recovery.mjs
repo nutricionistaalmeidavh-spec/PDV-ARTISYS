@@ -78,7 +78,7 @@ export async function handleFinanceRecovery(request,env,url,{adminAuthorized,rea
   const saved=await db.prepare('INSERT INTO financeiro_recovery_challenge (license_id,email,challenge,code_hash,ticket_hash,created_at,expires_at) VALUES (?,?,?,?,?,?,?) ON CONFLICT(license_id) DO UPDATE SET email=excluded.email,challenge=excluded.challenge,code_hash=excluded.code_hash,ticket_hash=excluded.ticket_hash,created_at=excluded.created_at,expires_at=excluded.expires_at,attempts=0,relayed=0,consumed=0 WHERE financeiro_recovery_challenge.created_at<=?').bind(id,email,challenge,codeHash,ticketHash,now,now+900000,now-120000).run();
   if(changes(saved)!==1)return json({error:'Aguarde dois minutos para solicitar outro código.'},429);
   try{
-   const response=await (env.MAIL_RELAY_FETCH||fetch)('https://oficina-mail.artisys.dev/financeiro-recovery',{method:'POST',redirect:'error',headers:{'content-type':'application/json'},body:JSON.stringify({licenseId:id,email,challenge,code,ticket}),signal:AbortSignal.timeout(10000)});
+   const response=await (env.MAIL_RELAY_FETCH||fetch)('https://oficina-mail.artisys.dev/financeiro-recovery',{method:'POST',redirect:'manual',headers:{'content-type':'application/json'},body:JSON.stringify({licenseId:id,email,challenge,code,ticket}),signal:AbortSignal.timeout(10000)});
    if(!response.ok||(await response.json()).accepted!==true)throw Error('delivery');
   }catch{
    await db.prepare('UPDATE financeiro_recovery_challenge SET consumed=1 WHERE license_id=? AND challenge=?').bind(id,challenge).run();
