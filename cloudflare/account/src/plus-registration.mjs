@@ -23,14 +23,6 @@ async function read(req){
   return result;
 }
 const ticketFields=p=>[p.installationId,p.email,p.code,p.issuedAt];
-async function validReceipt(env,receipt,id){
-  const payload=receipt?.payload,signature=receipt?.signature;
-  if(!payload||payload.product!==PRODUCT||payload.installationId!==id||typeof signature!=='string'||!/^[-\w]{86}$/.test(signature))return false;
-  const raw=env.NEXUS_LICENSE_SIGNING_JWK,jwk=typeof raw==='string'?JSON.parse(raw):raw;
-  const pub=await crypto.subtle.importKey('jwk',{kty:'EC',crv:'P-256',x:jwk.x,y:jwk.y,ext:true},{name:'ECDSA',namedCurve:'P-256'},false,['verify']);
-  const bytes=Uint8Array.from(atob(signature.replace(/-/g,'+').replace(/_/g,'/')+'=='),c=>c.charCodeAt(0));
-  return crypto.subtle.verify({name:'ECDSA',hash:'SHA-256'},pub,bytes,new TextEncoder().encode(JSON.stringify(payload)));
-}
 const validId=x=>typeof x==='string'&&/^plus-[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/.test(x);
 const validCode=x=>typeof x==='string'&&/^\d{6}$/.test(x);
 export async function handlePlusRegistration(req,env,url,readyStore){
@@ -52,7 +44,7 @@ export async function handlePlusRegistration(req,env,url,readyStore){
   let data;try{data=await read(req)}catch{return json({error:'Dados inválidos.'},400);}
   const installationId=data.installationId, email=typeof data.email==='string'?data.email.trim().toLowerCase():'';
   if(!validId(installationId))return json({error:'Instalação inválida.'},400);
-  if(!['/v1/pdv-plus/seen','/v1/pdv-plus/check'].includes(route)&&(!email||email.length>254||!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)))return json({error:'E-mail inválido.'},400);
+  if(route!=='/v1/pdv-plus/seen'&&(!email||email.length>254||!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)))return json({error:'E-mail inválido.'},400);
   const db=env.DB||env.artisys, now=iso(), ip=req.headers.get('cf-connecting-ip');
   const s=(sql,...args)=>db.prepare(sql).bind(...args);
   const rate=async(subject,limit)=>{
@@ -60,11 +52,6 @@ export async function handlePlusRegistration(req,env,url,readyStore){
     const r=await s('INSERT INTO plus_rate (subject,bucket,hits) VALUES (?,?,1) ON CONFLICT(subject,bucket) DO UPDATE SET hits=hits+1 WHERE hits<?',key,now.slice(0,13),limit).run();
     return r.meta?.changes===1;
   };
-  if(route==='/v1/pdv-plus/check'){
-    if(!await validReceipt(env,data.receipt,installationId))return json({error:'Comprovante inválido.'},403);
-    const row=await s('SELECT l.id,l.status,l.expires_at FROM installations i JOIN licenses l ON l.id=i.license_id WHERE i.installation_id=? AND l.product=?',installationId,PRODUCT).first();
-    return json({active:row?.id===data.receipt.payload.licenseId&&row.status==='ACTIVE'&&(!row.expires_at||row.expires_at>now)});
-  }
   if(route==='/v1/pdv-plus/relay-authorize'){
     if(!validCode(data.code)||!Number.isFinite(Date.parse(data.issuedAt))||Math.abs(Date.now()-Date.parse(data.issuedAt))>65000)return json({authorized:false},403);
     // WebCrypto verifies the HMAC before the one-time SQL claim.

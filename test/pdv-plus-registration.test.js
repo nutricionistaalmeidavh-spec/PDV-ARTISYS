@@ -54,14 +54,12 @@ test('verificação real com SQLite: reusa conta, assina comprovante, consome c�
   const {receipt}=await (confA.status===201?confA:confB).json();
   assert.equal(receipt.payload.product,'PDV_PLUS');
   assert.equal(receipt.payload.email,undefined);
-  assert.deepEqual(await (await post('check',{installationId:ID,receipt})).json(),{active:true});
   assert.equal((await listPlusInstallations(config))[0].status,'LIBERADO');
   assert.equal(sql.prepare('SELECT COUNT(*) AS n FROM accounts').get().n,1);
   assert.equal(sql.prepare('SELECT status FROM licenses WHERE id=?').get('oficina-license').status,'ACTIVE');
   assert.equal(sql.prepare('SELECT COUNT(*) AS n FROM plus_challenges').get().n,0);
   assert.equal(sql.prepare('SELECT subject FROM plus_rate LIMIT 1').get().subject.includes('203.0.113.8'),false);
   await account.setLicenseStatus(receipt.payload.licenseId,'SUSPENDED');
-  assert.deepEqual(await (await post('check',{installationId:ID,receipt})).json(),{active:false});
   assert.equal((await listPlusInstallations(config))[0].status,'LICENCA_INATIVA');
   assert.equal((await handleRequest(new Request('https://central.example/v1/admin/pdv-plus/installations'),config)).status,401);
 });

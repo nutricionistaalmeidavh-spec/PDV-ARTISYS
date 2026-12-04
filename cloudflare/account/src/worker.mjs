@@ -606,7 +606,7 @@ th{font-size:12px;text-transform:uppercase;letter-spacing:.04em;color:#71717a}.m
 async function loadPlusTerminals(){
   const node=document.querySelector('#plus-terminals');node.textContent='Carregando…';
   try{const result=await api('/v1/admin/pdv-plus/installations');
-    const labels={LIBERADO:'Liberado',LICENCA_INATIVA:'Licença inativa',AGUARDANDO_VERIFICACAO:'Aguardando verificação'};
+    const labels={LIBERADO:'Liberado',LICENCA_INATIVA:'Licença inativa na Central (não bloqueia o caixa)',AGUARDANDO_VERIFICACAO:'Aguardando verificação'};
     node.textContent=result.installations.map(x=>[labels[x.status],x.installationId,x.version||'Sem versão',x.lastSeen].join(' | ')).join('\\n')||'Nenhum terminal registrado.';
   }catch(error){node.textContent=error.message;}
 }
