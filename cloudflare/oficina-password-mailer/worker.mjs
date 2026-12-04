@@ -9,6 +9,18 @@ export default {async fetch(request,env){
   const url=new URL(request.url);
   if(url.pathname==='/health'&&request.method==='GET')
     return json({ok:true,service:'oficina-password-mailer',emailReady:Boolean(env.EMAIL?.send)});
+  if(url.pathname==='/financeiro-recovery'){
+    if(request.method!=='POST'||!String(request.headers.get('content-type')||'').startsWith('application/json'))return json({error:'Invalid request'},405);
+    let p;try{const raw=await request.text();if(raw.length>4096)throw Error('large');p=JSON.parse(raw);}catch{return json({error:'Invalid request'},400);}
+    if(!p||typeof p.email!=='string'||p.email.length>254||!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(p.email)||!(/^[A-Za-z0-9_-]{4,100}$/).test(p.licenseId)||!(/^[a-f0-9]{64}$/).test(p.challenge)||!(/^[a-f0-9]{64}$/).test(p.ticket)||!(/^\d{6}$/).test(p.code))return json({error:'Invalid request'},400);
+    if(!env.EMAIL?.send)return json({error:'Email unavailable'},503);
+    try{
+      const authorized=await fetch('https://pdv-artisys.sistema-artisys.workers.dev/v1/financeiro/password-recovery/relay-authorize',{method:'POST',redirect:'error',headers:{'content-type':'application/json'},body:JSON.stringify(p),signal:AbortSignal.timeout(6500)});
+      if(!authorized.ok||(await authorized.json())?.authorized!==true)return json({error:'Authorization rejected'},403);
+      await env.EMAIL.send({from:FROM,to:p.email,subject:'ArtiSys Financeiro | Recuperação de senha',text:'Seu código para redefinir a senha do ArtiSys Financeiro é: '+p.code+'\n\nVálido por 15 minutos e para uso único. Se não solicitou, ignore este e-mail. Não compartilhe o código.\n\nEquipe ArtiSys'});
+      return json({accepted:true},202);
+    }catch{return json({error:'Email delivery unavailable'},503);}
+  }
   if(url.pathname==='/nexus'){
     if(request.method!=='POST'||!String(request.headers.get('content-type')||'').startsWith('application/json'))return json({error:'Invalid request'},405);
     let p;try{const raw=await request.text();if(raw.length>4096)throw Error('large');p=JSON.parse(raw);}
