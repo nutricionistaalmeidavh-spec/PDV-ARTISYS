@@ -28,5 +28,5 @@ test('Cloudflare build validates locally and never queries or creates account re
   assert.doesNotMatch(source,/versions\s+list|d1\s+list|d1\s+create|r2\s+bucket\s+create/i);
   const pkg=JSON.parse(fs.readFileSync(path.join(root,'package.json'),'utf8'));
   assert.equal(pkg.scripts.build,'node scripts/prepare-cloudflare-account-build.mjs');
-  assert.equal(pkg.scripts['test:cloudflare:account'],'node --test test/cloudflare-account-worker.test.js test/cloudflare-account-build.test.js test/admin-passkeys.test.js');
+  assert.equal(pkg.scripts['test:cloudflare:account'],'node --test test/cloudflare-account-worker.test.js test/cloudflare-account-build.test.js test/admin-passkeys.test.js test/financeiro-recovery-worker.test.js');
 });
