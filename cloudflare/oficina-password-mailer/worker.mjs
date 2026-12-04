@@ -15,7 +15,7 @@ export default {async fetch(request,env){
     if(!p||typeof p.email!=='string'||p.email.length>254||!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(p.email)||!(/^[A-Za-z0-9_-]{4,100}$/).test(p.licenseId)||!(/^[a-f0-9]{64}$/).test(p.challenge)||!(/^[a-f0-9]{64}$/).test(p.ticket)||!(/^\d{6}$/).test(p.code))return json({error:'Invalid request'},400);
     if(!env.EMAIL?.send)return json({error:'Email unavailable'},503);
     try{
-      const authorized=await fetch('https://pdv-artisys.sistema-artisys.workers.dev/v1/financeiro/password-recovery/relay-authorize',{method:'POST',redirect:'error',headers:{'content-type':'application/json'},body:JSON.stringify(p),signal:AbortSignal.timeout(6500)});
+      const authorized=await fetch('https://pdv-artisys.sistema-artisys.workers.dev/v1/financeiro/password-recovery/relay-authorize',{method:'POST',redirect:'manual',headers:{'content-type':'application/json'},body:JSON.stringify(p),signal:AbortSignal.timeout(6500)});
       if(!authorized.ok||(await authorized.json())?.authorized!==true)return json({error:'Authorization rejected'},403);
       await env.EMAIL.send({from:FROM,to:p.email,subject:'ArtiSys Financeiro | Recuperação de senha',text:'Seu código para redefinir a senha do ArtiSys Financeiro é: '+p.code+'\n\nVálido por 15 minutos e para uso único. Se não solicitou, ignore este e-mail. Não compartilhe o código.\n\nEquipe ArtiSys'});
       return json({accepted:true},202);
