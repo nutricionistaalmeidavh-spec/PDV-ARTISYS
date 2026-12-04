@@ -569,6 +569,7 @@ th{font-size:12px;text-transform:uppercase;letter-spacing:.04em;color:#71717a}.m
   <div class="top"><div><h1>Central de Licenças ArtiSys</h1><p class="sub">Libere o acesso do cliente. Para PetShop, Loja Roupas e Almoxarifado, a Central envia o código e os links por e-mail automaticamente.</p></div><button type="button" class="secondary" onclick="logout()">Sair</button></div>
 
   ${passkeys?passkeyAdminMarkup:''}
+  <div class="card"><h2>ArtiSys Financeiro</h2><p class="hint">Vincule o e-mail de recuperação de licenças locais já emitidas.</p><a href="/admin/financeiro-recovery">Vincular e-mail de recuperação</a></div>
   <div class="card" aria-labelledby="nexus-overview-title">
     <h2 id="nexus-overview-title">Painel comercial · PDV Nexus 2.0</h2>
     <p class="hint">Avaliações de 72 horas, conversões e entregas de boas-vindas. Dados agregados somente do Nexus.</p>
