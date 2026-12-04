@@ -1,3 +1,5 @@
+import {passkeyRoute,passkeyConfig} from './admin-passkeys.mjs';
+import {passkeyAdminMarkup,passkeyLoginMarkup,passkeyScript} from './admin-passkey-ui.mjs';
 import {handleNexusTrial,signNexusEntitlement,logNexusLicenseEvent,nexusLicenseDashboard,nexusLicenseHistory,resendNexusWelcome} from './nexus-trial.mjs';
 const ACTIVATION_TOKEN_TTL_MS=48*60*60*1000;
 const RECOVERY_TTL_MS=15*60*1000;
@@ -457,25 +459,28 @@ async function createAdminSession(request,env){
   const provided=String(body.token||'');
   if(!provided||!(await secureEqual(provided,expected)))return json({error:'Credencial administrativa invalida.'},401);
   const store=await readyStore(env);
-  const token=randomSessionToken();
-  const tokenDigest=await adminSessionDigest(env,token);
-  const createdAt=new Date().toISOString();
-  const expiresAt=new Date(Date.now()+ADMIN_SESSION_TTL_MS).toISOString();
-  await store.createAdminSession({tokenDigest,createdAt,expiresAt});
-  return new Response(null,{status:204,headers:{
-    'cache-control':'no-store',
-    'set-cookie':sessionCookie(token,Math.floor(ADMIN_SESSION_TTL_MS/1000))
-  }});
+  const session=await makeAdminSession(env);
+  await store.createAdminSession({tokenDigest:session.digest,createdAt:new Date().toISOString(),expiresAt:session.expiresAt});
+  return session.response;
 }
 
-async function adminSessionAuthorized(request,env){
-  const token=cookieValue(request,ADMIN_SESSION_COOKIE);
-  if(!token)return false;
-  const digest=await adminSessionDigest(env,token);
-  if(!digest)return false;
-  const store=await readyStore(env);
-  return Boolean(await store.findAdminSession({digest,now:new Date().toISOString()}));
+async function makeAdminSession(env){
+  const token=randomSessionToken(),digest=await adminSessionDigest(env,token);
+  return {digest,expiresAt:new Date(Date.now()+ADMIN_SESSION_TTL_MS).toISOString(),response:new Response(null,{status:204,headers:{
+    'cache-control':'no-store',
+    'set-cookie':sessionCookie(token,Math.floor(ADMIN_SESSION_TTL_MS/1000))
+  }})};
 }
+
+async function authorizedAdminDigest(request,env){
+  const token=cookieValue(request,ADMIN_SESSION_COOKIE);
+  if(!token)return null;
+  const digest=await adminSessionDigest(env,token);
+  if(!digest)return null;
+  const store=await readyStore(env);
+  return await store.findAdminSession({digest,now:new Date().toISOString()})?digest:null;
+}
+async function adminSessionAuthorized(request,env){return Boolean(await authorizedAdminDigest(request,env));}
 
 async function revokeAdminSession(request,env){
   const token=cookieValue(request,ADMIN_SESSION_COOKIE);
@@ -489,7 +494,7 @@ async function revokeAdminSession(request,env){
   }});
 }
 
-function loginHtml(){return `<!doctype html>
+function loginHtml(passkeys=false){return `<!doctype html>
 <html lang="pt-BR">
 <head>
 <meta charset="utf-8">
@@ -509,7 +514,8 @@ input,button{font:inherit;border-radius:10px;border:1px solid #c9cbd1;padding:12
   <p class="sub">Acesso restrito à administração de licenças ArtiSys.</p>
   <div class="field"><label for="token">Senha administrativa</label><input id="token" type="password" autocomplete="current-password" autofocus></div>
   <button id="login" type="button" onclick="login()">Entrar</button>
-  <div id="error" class="error"></div>
+  <div id="error" class="error" role="alert"></div>
+  ${passkeys?passkeyLoginMarkup:''}
   <div class="hint">A credencial é usada somente para criar a sessão segura e não fica armazenada nesta página.</div>
 </div></div>
 <script>
@@ -525,10 +531,11 @@ async function login(){
 }
 document.querySelector('#token').addEventListener('keydown',event=>{if(event.key==='Enter')login();});
 </script>
+${passkeys?passkeyScript:''}
 </body>
 </html>`;}
 
-function adminHtml(){return `<!doctype html>
+function adminHtml(passkeys=false){return `<!doctype html>
 <html lang="pt-BR">
 <head>
 <meta charset="utf-8">
@@ -560,6 +567,7 @@ th{font-size:12px;text-transform:uppercase;letter-spacing:.04em;color:#71717a}.m
 <div class="wrap">
   <div class="top"><div><h1>Central de Licenças ArtiSys</h1><p class="sub">Libere o acesso do cliente. Para PetShop, Loja Roupas e Almoxarifado, a Central envia o código e os links por e-mail automaticamente.</p></div><button type="button" class="secondary" onclick="logout()">Sair</button></div>
 
+  ${passkeys?passkeyAdminMarkup:''}
   <div class="card" aria-labelledby="nexus-overview-title">
     <h2 id="nexus-overview-title">Painel comercial · PDV Nexus 2.0</h2>
     <p class="hint">Avaliações de 72 horas, conversões e entregas de boas-vindas. Dados agregados somente do Nexus.</p>
@@ -683,6 +691,7 @@ let filterTimer;
 document.querySelector('#filter-email').addEventListener('input',()=>{clearTimeout(filterTimer);filterTimer=setTimeout(load,250)});
 load();
 </script>
+${passkeys?passkeyScript:''}
 </body>
 </html>`;}
 
@@ -691,8 +700,14 @@ async function adminRoute(request,env,url){
   if(request.method==='DELETE'&&url.pathname==='/v1/admin/session')return revokeAdminSession(request,env);
   if(request.method==='GET'&&url.pathname==='/admin'){
     const authorized=await adminSessionAuthorized(request,env);
-    return new Response(authorized?adminHtml():loginHtml(),{headers:{'content-type':'text/html; charset=utf-8','cache-control':'no-store'}});
+    const enabled=Boolean(passkeyConfig(url,env));
+    return new Response(authorized?adminHtml(enabled):loginHtml(enabled),{headers:{'content-type':'text/html; charset=utf-8','cache-control':'no-store','x-frame-options':'DENY','content-security-policy':"frame-ancestors 'none'"}});
   }
+  if(url.pathname.startsWith('/v1/admin/passkeys/'))return passkeyRoute({
+    request,env,url,adminDigest:()=>authorizedAdminDigest(request,env),
+    passwordMatches:password=>secureEqual(password,String(env.ADMIN_TOKEN||'').trim()),
+    readBody,newSession:()=>makeAdminSession(env)
+  });
   if(!url.pathname.startsWith('/v1/admin/'))return null;
   if(!(await adminSessionAuthorized(request,env)))return json({error:'Nao autorizado.'},401);
   const store=await readyStore(env);
