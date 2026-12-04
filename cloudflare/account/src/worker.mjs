@@ -1,3 +1,4 @@
+import {handleFinanceRecovery} from './financeiro-recovery.mjs';
 import {passkeyRoute,passkeyConfig} from './admin-passkeys.mjs';
 import {passkeyAdminMarkup,passkeyLoginMarkup,passkeyScript} from './admin-passkey-ui.mjs';
 import {handleNexusTrial,signNexusEntitlement,logNexusLicenseEvent,nexusLicenseDashboard,nexusLicenseHistory,resendNexusWelcome} from './nexus-trial.mjs';
@@ -919,6 +920,7 @@ async function registrarPetshopEmail(store,licenseId,email,accountId,delivery,cr
 
 export async function handleRequest(request,env={}){
   const url=new URL(request.url);try{
+    const financeRecovery=await handleFinanceRecovery(request,env,url,{adminAuthorized:()=>adminSessionAuthorized(request,env),readBody});if(financeRecovery)return financeRecovery;
     const adminResponse=await adminRoute(request,env,url);if(adminResponse)return adminResponse;
     const nexus=await handleNexusTrial(request,env,url,readyStore);if(nexus)return nexus;
     if((request.method==='GET'||request.method==='HEAD')&&url.pathname==='/download/almoxarifado')return await almoxarifadoPublishedAsset(env);
