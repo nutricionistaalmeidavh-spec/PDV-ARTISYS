@@ -9,6 +9,22 @@ export default {async fetch(request,env){
   const url=new URL(request.url);
   if(url.pathname==='/health'&&request.method==='GET')
     return json({ok:true,service:'oficina-password-mailer',emailReady:Boolean(env.EMAIL?.send)});
+  if(url.pathname==='/pdv-plus'&&request.method==='GET')
+    return json({ready:Boolean(env.EMAIL?.send)},env.EMAIL?.send?200:503);
+  if(url.pathname==='/pdv-plus'){
+    if(request.method!=='POST'||!String(request.headers.get('content-type')||'').startsWith('application/json'))return json({error:'Invalid request'},405);
+    let p;try{const raw=await request.text();if(raw.length>4096)throw Error('large');p=JSON.parse(raw);}catch{return json({error:'Invalid payload'},400);}
+    if(typeof p?.email!=='string'||p.email.length>254||!/^\d{6}$/.test(p.code||'')||!env.EMAIL?.send)return json({error:'Invalid ticket or unavailable mail'},400);
+    try{
+      const check=await fetch('https://pdv-artisys.sistema-artisys.workers.dev/v1/pdv-plus/relay-authorize',{
+        method:'POST',redirect:'error',headers:{'content-type':'application/json'},body:JSON.stringify(p),signal:AbortSignal.timeout(6500)
+      });
+      if(!check.ok||(await check.json())?.authorized!==true)return json({error:'Not authorized'},403);
+      await env.EMAIL.send({from:FROM,to:p.email,subject:'PDV Plus | Confirme seu e-mail',
+        text:'Olá! Seu código para liberar o PDV Plus é '+p.code+'. Expira em 15 minutos. Se você não solicitou o cadastro, ignore esta mensagem.'});
+      return json({accepted:true},202);
+    }catch{return json({error:'Delivery unavailable'},503)}
+  }
   if(url.pathname==='/nexus'){
     if(request.method!=='POST'||!String(request.headers.get('content-type')||'').startsWith('application/json'))return json({error:'Invalid request'},405);
     let p;try{const raw=await request.text();if(raw.length>4096)throw Error('large');p=JSON.parse(raw);}
