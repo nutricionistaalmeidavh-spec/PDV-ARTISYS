@@ -38,7 +38,7 @@ async function schema(db){
  await db.prepare('CREATE TABLE IF NOT EXISTS financeiro_recovery_challenge(license_id TEXT PRIMARY KEY,email TEXT NOT NULL,challenge TEXT NOT NULL,code_hash TEXT NOT NULL,ticket_hash TEXT NOT NULL,created_at INTEGER NOT NULL,expires_at INTEGER NOT NULL,attempts INTEGER NOT NULL DEFAULT 0,relayed INTEGER NOT NULL DEFAULT 0,consumed INTEGER NOT NULL DEFAULT 0)').run();
 }
 const adminPage=()=>new Response(`<!doctype html><html lang="pt-BR"><meta charset="utf-8"><meta name="viewport" content="width=device-width"><title>Recuperação Financeiro</title><style>body{font:16px system-ui;max-width:520px;margin:48px auto;padding:20px}label,input,button{display:block;width:100%;box-sizing:border-box;margin:12px 0}input,button{padding:10px}</style><a href="/admin">Voltar à Central</a><h1>Vincular e-mail — Financeiro</h1><p>Use o ID da licença mostrado na tela de recuperação. Confirme o endereço com o titular antes de vincular ou alterar.</p><form id="f"><label>ID da licença<input id="id" required maxlength="100"></label><label>E-mail do titular<input id="email" type="email" required maxlength="254"></label><button>Salvar vínculo</button></form><p id="msg" role="status"></p><script>document.getElementById('f').onsubmit=async e=>{e.preventDefault();const m=document.getElementById('msg');try{const r=await fetch('/v1/admin/financeiro/recovery-email',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({licenseId:document.getElementById('id').value.trim(),email:document.getElementById('email').value.trim()})});m.textContent=r.ok?'Vínculo salvo.':'Não foi possível salvar o vínculo.';}catch{m.textContent='Falha de conexão.';}};</script></html>`,{headers:{'content-type':'text/html; charset=utf-8','cache-control':'no-store','x-frame-options':'DENY','content-security-policy':"frame-ancestors 'none'; default-src 'self'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; connect-src 'self'"}});
-export async function handleFinanceRecovery(request,env,url,{adminAuthorized,readBody}){
+export async function handleFinanceRecovery(request,env,url,{adminAuthorized,readBody,verifyProof=verifyFinanceProof}){
  const path=url.pathname,base='/v1/financeiro/password-recovery';
  const admin=path==='/admin/financeiro-recovery'||path==='/v1/admin/financeiro/recovery-email';
  if(!admin&&![base+'/request',base+'/confirm',base+'/relay-authorize'].includes(path))return null;
@@ -67,7 +67,7 @@ export async function handleFinanceRecovery(request,env,url,{adminAuthorized,rea
   const result=await db.prepare('UPDATE financeiro_recovery_challenge SET relayed=1 WHERE license_id=? AND email=? AND challenge=? AND code_hash=? AND ticket_hash=? AND expires_at>? AND relayed=0 AND consumed=0').bind(body.licenseId,email,challenge,codeHash,ticketHash,now).run();
   return changes(result)===1?json({authorized:true}):json({authorized:false},403);
  }
- const p=await verifyFinanceProof(body.proof,now);
+ const p=await verifyProof(body.proof,now);
  if(!p)return path.endsWith('/request')?accepted():invalid();
  const id=p.licenseId;
  const binding=await db.prepare('SELECT email FROM financeiro_recovery_email WHERE license_id=?').bind(id).first();
