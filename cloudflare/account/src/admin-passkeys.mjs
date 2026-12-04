@@ -1,4 +1,3 @@
-import {generateRegistrationOptions,verifyRegistrationResponse,generateAuthenticationOptions,verifyAuthenticationResponse} from '@simplewebauthn/server';
 const PREFIX='/v1/admin/passkeys/';
 const enc=new TextEncoder();
 const json=(data,status=200)=>Response.json(data,{status,headers:{'cache-control':'no-store'}});
@@ -62,6 +61,8 @@ export async function passkeyRoute({request,env,url,adminDigest,passwordMatches,
     const stillSignedIn=await sql('SELECT token_digest FROM admin_sessions WHERE token_digest=? AND revoked_at IS NULL AND expires_at>?',sessionDigest,nowIso()).first();
     return json({removed:true,signedOut:!stillSignedIn});
   }
+  // Existing services and isolated regression tests do not load passkey code unless enabled.
+  const {generateRegistrationOptions,verifyRegistrationResponse,generateAuthenticationOptions,verifyAuthenticationResponse}=await import('@simplewebauthn/server');
   if(action.endsWith('-options')){
     const registration=action==='register-options';
     const keys=registration?(await allKeys()).results||[]:[];
