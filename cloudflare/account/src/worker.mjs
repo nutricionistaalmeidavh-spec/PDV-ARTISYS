@@ -1,3 +1,4 @@
+import {handlePlusRegistration,listPlusInstallations} from './plus-registration.mjs';
 import {handleNexusTrial,signNexusEntitlement,logNexusLicenseEvent,nexusLicenseDashboard,nexusLicenseHistory,resendNexusWelcome} from './nexus-trial.mjs';
 const ACTIVATION_TOKEN_TTL_MS=48*60*60*1000;
 const RECOVERY_TTL_MS=15*60*1000;
@@ -10,7 +11,7 @@ const ADMIN_SESSION_COOKIE='__Host-artisys_admin_session';
 
 function json(payload,status=200){return new Response(JSON.stringify(payload),{status,headers:{'content-type':'application/json; charset=utf-8','cache-control':'no-store'}});}
 function normalizeEmail(value){const email=String(value||'').trim().toLowerCase();return /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)?email:null;}
-function normalizeProduct(value){const product=String(value||'PDV').trim().toUpperCase();return ['PDV','OFICINA','WPPPROSPECTOR','LOJA_ROUPAS','PDV_NEXUS_2','ALMOXARIFADO','PETSHOP'].includes(product)?product:null;}
+function normalizeProduct(value){const product=String(value||'PDV').trim().toUpperCase();return ['PDV','OFICINA','WPPPROSPECTOR','LOJA_ROUPAS','PDV_NEXUS_2','ALMOXARIFADO','PETSHOP','PDV_PLUS'].includes(product)?product:null;}
 function normalizeInstallationId(value){const id=String(value||'').trim();return /^[A-Za-z0-9._:-]{8,128}$/.test(id)?id:null;}
 function newId(prefix){return `${prefix}-${crypto.randomUUID()}`;}
 function randomCode(){const bytes=new Uint32Array(1);crypto.getRandomValues(bytes);return String(bytes[0]%1000000).padStart(6,'0');}
@@ -584,8 +585,14 @@ th{font-size:12px;text-transform:uppercase;letter-spacing:.04em;color:#71717a}.m
   </div>
 
   <div class="card">
-    <h2>Licenças</h2><div class="row"><label class="field">Filtrar por produto<select id="filter-product"><option value="all">Todos os produtos</option><option value="PDV_NEXUS_2">PDV Nexus 2.0</option><option value="PDV">PDV ArtiSys</option><option value="OFICINA">ArtiSys Oficina</option><option value="ALMOXARIFADO">ArtiSys Almoxarifado</option><option value="PETSHOP">PetShop ArtiSys</option><option value="WPPPROSPECTOR">CRM Prospector</option><option value="LOJA_ROUPAS">Loja Roupas</option></select></label><label class="field">Modalidade<select id="filter-kind"><option value="all">Todas</option><option value="TRIAL">Avaliação</option><option value="COMMERCIAL">Comercial</option></select></label><label class="field">Origem<select id="filter-source"><option value="all">Todas</option><option value="AUTO_SIGNUP">Automática</option><option value="MANUAL">Manual</option><option value="ADMIN_CONVERSION">Conversão administrativa</option></select></label><label class="field">Buscar e-mail<input id="filter-email" type="search" placeholder="cliente@empresa.com" autocomplete="off" maxlength="254"></label></div><p class='hint'>Se o cliente formatou ou reinstalou o computador, use Reativar instalação na licença ativa. O novo código não cancela a licença; os dados locais exigem backup.</p>
+    <h2>Licenças</h2><div class="row"><label class="field">Filtrar por produto<select id="filter-product"><option value="all">Todos os produtos</option><option value="PDV_PLUS">PDV Plus</option><option value="PDV_NEXUS_2">PDV Nexus 2.0</option><option value="PDV">PDV ArtiSys</option><option value="OFICINA">ArtiSys Oficina</option><option value="ALMOXARIFADO">ArtiSys Almoxarifado</option><option value="PETSHOP">PetShop ArtiSys</option><option value="WPPPROSPECTOR">CRM Prospector</option><option value="LOJA_ROUPAS">Loja Roupas</option></select></label><label class="field">Modalidade<select id="filter-kind"><option value="all">Todas</option><option value="TRIAL">Avaliação</option><option value="COMMERCIAL">Comercial</option></select></label><label class="field">Origem<select id="filter-source"><option value="all">Todas</option><option value="AUTO_SIGNUP">Automática</option><option value="MANUAL">Manual</option><option value="ADMIN_CONVERSION">Conversão administrativa</option></select></label><label class="field">Buscar e-mail<input id="filter-email" type="search" placeholder="cliente@empresa.com" autocomplete="off" maxlength="254"></label></div><p class='hint'>Se o cliente formatou ou reinstalou o computador, use Reativar instalação na licença ativa. O novo código não cancela a licença; os dados locais exigem backup.</p>
     <div id="list" class="muted">Carregando...</div>
+  </div>
+  <div class="card">
+    <h2>PDV Plus: terminais</h2>
+    <p class="hint">Até 200 terminais vistos nos últimos 30 dias. Terminais sem internet não aparecem até se conectarem.</p>
+    <button type="button" class="secondary" onclick="void loadPlusTerminals()">Consultar terminais</button>
+    <pre id="plus-terminals" style="white-space:pre-wrap" aria-live="polite"></pre>
   </div>
   <dialog id="nexus-history-dialog" aria-labelledby="nexus-history-title">
     <div class="row" style="justify-content:space-between;align-items:center">
@@ -596,6 +603,13 @@ th{font-size:12px;text-transform:uppercase;letter-spacing:.04em;color:#71717a}.m
   </dialog>
 </div>
 <script>
+async function loadPlusTerminals(){
+  const node=document.querySelector('#plus-terminals');node.textContent='Carregando…';
+  try{const result=await api('/v1/admin/pdv-plus/installations');
+    const labels={LIBERADO:'Liberado',LICENCA_INATIVA:'Licença inativa',AGUARDANDO_VERIFICACAO:'Aguardando verificação'};
+    node.textContent=result.installations.map(x=>[labels[x.status],x.installationId,x.version||'Sem versão',x.lastSeen].join(' | ')).join('\\n')||'Nenhum terminal registrado.';
+  }catch(error){node.textContent=error.message;}
+}
 async function api(p,o={}){
   const r=await fetch(p,{...o,credentials:'same-origin',headers:{'content-type':'application/json',...(o.headers||{})}});
   if(r.status===401){location.reload();throw Error('Sessão expirada.');}
@@ -695,6 +709,7 @@ async function adminRoute(request,env,url){
   }
   if(!url.pathname.startsWith('/v1/admin/'))return null;
   if(!(await adminSessionAuthorized(request,env)))return json({error:'Nao autorizado.'},401);
+  if(request.method==='GET'&&url.pathname==='/v1/admin/pdv-plus/installations')return json({installations:await listPlusInstallations(env)});
   const store=await readyStore(env);
   if(request.method==='GET'&&url.pathname==='/v1/admin/nexus/overview')return json({summary:await nexusLicenseDashboard(env)});
   const nexusEvents=url.pathname.match(/^\/v1\/admin\/nexus\/licenses\/([^/]+)\/events$/);
@@ -719,6 +734,7 @@ async function adminRoute(request,env,url){
   if(request.method==='GET'&&url.pathname==='/v1/admin/licenses')return json({licenses:await store.listLicenses()});
   if(request.method==='POST'&&url.pathname==='/v1/admin/licenses'){
     const body=await readBody(request),email=normalizeEmail(body.email),product=normalizeProduct(body.product);if(!email||!product)return json({error:'E-mail ou produto invalido.'},400);
+    if(product==='PDV_PLUS')return json({error:'O PDV Plus é liberado pelo e-mail verificado no aplicativo.'},400);
     const maxDevices=product==='WPPPROSPECTOR'?(body.maxDevices===undefined?3:body.maxDevices):null;
     if(product==='WPPPROSPECTOR'&&(!Number.isInteger(maxDevices)||maxDevices<1||maxDevices>20))return json({error:'Limite de dispositivos invalido (1 a 20).'},400);
     if(await store.findActiveLicense(email,product))return json({error:'Este e-mail ja possui licenca ativa. Use Reativar instalacao na lista para emitir outro codigo sem cancelar a licenca.'},409);
@@ -905,6 +921,7 @@ async function registrarPetshopEmail(store,licenseId,email,accountId,delivery,cr
 export async function handleRequest(request,env={}){
   const url=new URL(request.url);try{
     const adminResponse=await adminRoute(request,env,url);if(adminResponse)return adminResponse;
+    const plus=await handlePlusRegistration(request,env,url,readyStore);if(plus)return plus;
     const nexus=await handleNexusTrial(request,env,url,readyStore);if(nexus)return nexus;
     if((request.method==='GET'||request.method==='HEAD')&&url.pathname==='/download/almoxarifado')return await almoxarifadoPublishedAsset(env);
     if((request.method==='GET'||request.method==='HEAD')&&url.pathname==='/manual/almoxarifado.pdf')return await almoxarifadoPublishedAsset(env,{manual:true});
