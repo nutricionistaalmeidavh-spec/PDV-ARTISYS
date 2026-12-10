@@ -701,3 +701,19 @@ test('POSPDV has independent signed activation, delivery and single-use email re
   const verify=()=>handleRequest(request('/v1/password-recovery/verify',{method:'POST',body:JSON.stringify({email,installationId,product:'POSPDV',code:recovery.code})}),e);
   assert.equal((await verify()).status,200);assert.equal((await verify()).status,400);
 });
+
+test('POSPDV: resolve official latest release redirect when GitHub API is unavailable',async()=>{
+  const {handleRequest}=await loadWorker(),e=env();
+  const base='https://github.com/nutricionistaalmeidavh-spec/POSPDV/releases/';
+  const installer=base+'download/v0.2.0/POSPDV-Setup-0.2.0.exe';
+  e.POSPDV_RELEASE_FETCH=async(url,options)=>{
+    if(url.startsWith('https://api.github.com/'))return new Response(null,{status:403});
+    if(url===base+'latest')return new Response(null,{status:302,headers:{location:base+'tag/v0.2.0'}});
+    if(url===installer&&options.method==='HEAD')return new Response(null,{status:302,headers:{location:'https://release-assets.githubusercontent.com/github-production-release-asset/test'}});
+    throw new Error('Unexpected URL '+url);
+  };
+  const result=await handleRequest(request('/download/pospdv'),e);
+  assert.equal(result.status,302);assert.equal(result.headers.get('location'),installer);
+  e.POSPDV_RELEASE_FETCH=async(url)=>url.startsWith('https://api.github.com/')?new Response(null,{status:429}):new Response(null,{status:302,headers:{location:'https://example.com/releases/tag/v0.2.0'}});
+  assert.equal((await handleRequest(request('/download/pospdv'),e)).status,503);
+});
