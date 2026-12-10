@@ -10,7 +10,7 @@ class MemoryStore {
   async saveActivationToken(token){this.tokens.push({...token});}
   async authorizeWelcomeRelay({tokenId,at}){const x=this.tokens.find(t=>t.id===tokenId);if(!x||x.welcomedAt||x.usedAt||x.expiresAt<=at)return false;x.welcomedAt=at;return true;}
   async findActivationToken({email,digest,now,product='PDV'}){return [...this.tokens].reverse().find(x=>x.email===email&&(x.product||'PDV')===product&&x.tokenDigest===digest&&!x.usedAt&&x.expiresAt>now)||null;}
-  async consumeActivationToken(id,usedAt){const x=this.tokens.find(t=>t.id===id);if(x)x.usedAt=usedAt;}
+  async consumeActivationToken(id,usedAt){const x=this.tokens.find(t=>t.id===id);if(!x||x.usedAt||x.expiresAt<=usedAt)return false;x.usedAt=usedAt;return true;}
   async saveInstallation(record){this.installations.set(record.installationId,{...record});}
   async findInstallation(id){const row=this.installations.get(id);if(!row)return null;const license=this.licenses.find(x=>x.id===row.licenseId);return {...row,status:license?.status||'CANCELLED',expiresAt:license?.expiresAt||null,product:license?.product||'PDV'};}
   async provisionLicense({email,product='PDV',expiresAt,maxDevices=null,codeDigest,codeExpiresAt,createdAt}){
@@ -665,4 +665,39 @@ test('PetShop: não libera comprador antes de publicar instalador e PDF comercia
  const {cookie}=await login(handleRequest,e);
  const response=await handleRequest(request('/v1/admin/licenses',{method:'POST',headers:cookieHeaders(cookie),body:JSON.stringify({email:'petshop@example.com',product:'PETSHOP'})}),e);
  assert.equal(response.status,503);assert.equal(e.ACCOUNT_STORE.licenses.length,0);
+});
+
+test('POSPDV has independent signed activation, delivery and single-use email recovery',async()=>{
+  const {handleRequest}=await loadWorker();const e=env();
+  const keys=await crypto.subtle.generateKey({name:'ECDSA',namedCurve:'P-256'},true,['sign','verify']);
+  e.NEXUS_LICENSE_SIGNING_JWK=await crypto.subtle.exportKey('jwk',keys.privateKey);
+  const installer='https://github.com/nutricionistaalmeidavh-spec/POSPDV/releases/download/v0.2.0/POSPDV-Setup-0.2.0.exe';
+  e.POSPDV_RELEASE_FETCH=async()=>Response.json({tag_name:'v0.2.0',draft:false,prerelease:false,assets:[{name:'POSPDV-Setup-0.2.0.exe',browser_download_url:installer}]});
+  let welcome,recovery;
+  e.MAIL_RELAY_FETCH=async(url,options)=>{
+    const payload=JSON.parse(options.body);
+    if(url.endsWith('/welcome-pospdv')){
+      welcome=payload;
+      const check=await handleRequest(request('/v1/license-welcome/relay-authorize',{method:'POST',body:options.body}),e);
+      assert.deepEqual(await check.json(),{authorized:true,product:'POSPDV'});
+    }else{
+      recovery=payload;
+      const check=await handleRequest(request('/v1/password-recovery/relay-authorize',{method:'POST',body:options.body}),e);
+      assert.deepEqual(await check.json(),{authorized:true,product:'POSPDV'});
+    }
+    return Response.json({accepted:true},{status:202});
+  };
+  const {cookie}=await login(handleRequest,e),email='pospdv@example.com',installationId='pospdv-installation-001';
+  const issue=await handleRequest(request('/v1/admin/licenses',{method:'POST',headers:cookieHeaders(cookie),body:JSON.stringify({email,product:'POSPDV'})}),e);
+  assert.equal(issue.status,201);
+  const license=await issue.json();assert.equal(license.delivery.status,'sent');assert.equal(welcome.code,license.code);
+  const activate=()=>handleRequest(request('/v1/activation/verify',{method:'POST',body:JSON.stringify({email,installationId,product:'POSPDV',code:license.code})}),e);
+  const concurrent=await Promise.all([activate(),activate()]);
+  assert.equal(concurrent.filter(x=>x.status===200).length,1);
+  assert.equal(concurrent.filter(x=>x.status===400).length,1);
+  const result=await concurrent.find(x=>x.status===200).json();assert.equal(result.entitlement.payload.product,'POSPDV');
+  const recover=await handleRequest(request('/v1/password-recovery/request',{method:'POST',body:JSON.stringify({email,installationId,product:'POSPDV'})}),e);
+  assert.equal(recover.status,202);assert.ok(recovery);
+  const verify=()=>handleRequest(request('/v1/password-recovery/verify',{method:'POST',body:JSON.stringify({email,installationId,product:'POSPDV',code:recovery.code})}),e);
+  assert.equal((await verify()).status,200);assert.equal((await verify()).status,400);
 });
