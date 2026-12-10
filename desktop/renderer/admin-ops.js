@@ -93,7 +93,7 @@
             <div id="ops-backup-restore-modal" class="ops-restore-modal" hidden aria-hidden="true"></div>
           </section>
         </div>
-        <section class="ops-card"><div class="ops-card-head"><div><h2>Importação assistida</h2><p class="ops-muted">CSV UTF-8 ou XLSX · preview obrigatório · commit idempotente.</p></div><button id="ops-import-pick" class="ops-secondary">Selecionar arquivo</button></div><form id="ops-import-form" class="ops-form ops-inline-form"><label>Tipo<select name="type" class="ops-input"><option value="products">Produtos</option><option value="categories">Categorias</option><option value="customers">Clientes</option><option value="suppliers">Fornecedores</option><option value="inventory">Estoque inicial</option></select></label><label>Colisão<select name="collisionPolicy" class="ops-input"><option value="CREATE">Somente novos</option><option value="UPDATE">Atualizar existentes</option><option value="SKIP">Ignorar existentes</option></select></label><div id="ops-import-file" class="ops-muted">Nenhum arquivo selecionado.</div><button id="ops-import-preview" class="ops-primary" type="submit" disabled>Gerar preview</button></form><div id="ops-import-preview-result"></div></section>
+        <section class="ops-card"><div class="ops-card-head"><div><h2>Importação assistida</h2><p class="ops-muted">CSV UTF-8 ou XLSX · preview obrigatório · commit idempotente.</p></div><button id="ops-import-pick" class="ops-secondary">Selecionar arquivo</button></div><form id="ops-import-form" class="ops-form ops-inline-form"><label>Tipo<select name="type" class="ops-input"><option value="products">Produtos</option><option value="menu">Cardápio</option><option value="categories">Categorias</option><option value="customers">Clientes</option><option value="suppliers">Fornecedores</option><option value="inventory">Estoque inicial</option></select></label><label>Colisão<select name="collisionPolicy" class="ops-input"><option value="CREATE">Somente novos</option><option value="UPDATE">Atualizar existentes</option><option value="SKIP">Ignorar existentes</option></select></label><div id="ops-import-file" class="ops-muted">Nenhum arquivo selecionado.</div><button id="ops-import-preview" class="ops-primary" type="submit" disabled>Gerar preview</button></form><div class="ops-actions"><button type="button" id="ops-sheet-template" class="ops-secondary">Baixar modelo Excel</button><button type="button" id="ops-sheet-export" class="ops-secondary">Exportar Excel</button><button type="button" id="ops-sheet-csv" class="ops-secondary">Exportar CSV</button><button type="button" id="ops-sheet-edit" class="ops-secondary">Editar planilha atual</button></div><p id="ops-sheet-required" class="ops-muted" hidden>Cardápio: Nome, Preço e Quantidade são obrigatórios. Quantidade zero é permitida; negativos não.</p><div id="ops-sheet-assistant"></div><div id="ops-import-preview-result" aria-live="polite"></div></section>
         <div class="ops-grid two"><section class="ops-card"><div class="ops-card-head"><h2>Diagnóstico e saúde</h2><button id="ops-create-diagnostics" class="ops-secondary">Gerar diagnóstico ZIP</button></div><dl class="ops-details"><div><dt>Banco</dt><dd>${badge(data.health?.database?.ok?'OK':'ATENÇÃO')}</dd></div><div><dt>Terminais</dt><dd>${esc(data.health?.terminals?.total??'—')}</dd></div><div><dt>Impressões pendentes</dt><dd>${esc(data.health?.printing?.pending??'—')}</dd></div><div><dt>Fiscal pendente/falho</dt><dd>${esc((data.health?.fiscal?.pending??0)+(data.health?.fiscal?.failed??0))}</dd></div></dl></section>
           <section class="ops-card"><h2>Eventos recentes de suporte</h2><div class="ops-table-wrap"><table class="ops-table"><thead><tr><th>Data</th><th>Subsistema/Ação</th><th>Mensagem</th></tr></thead><tbody>${data.logs.slice(0,10).map(row=>`<tr><td>${when(row.createdAt)}</td><td>${esc(row.subsystem)}</td><td>${esc(row.message)}</td></tr>`).join('')}${data.audit.slice(0,10).map(row=>`<tr><td>${when(row.createdAt)}</td><td>${esc(row.action)}</td><td>${esc(`${row.entity}${row.entityId?` · ${row.entityId}`:''}`)}</td></tr>`).join('')||'<tr><td colspan="3">Sem eventos recentes.</td></tr>'}</tbody></table></div></section></div>`;
       content.querySelector('.ops-page')?.appendChild(panel);wire(panel,{currentLogo,cfg});
@@ -186,8 +186,103 @@
         toast('Checklist atualizado.','success');panel.remove();await mount();
       }catch(error){toast(error.message,'error');panel.remove();await mount();}
     }));
-    let selected=null;panel.querySelector('#ops-import-pick')?.addEventListener('click',async()=>{try{selected=await root.artisysDesktop.imports.pickFile();if(!selected)return;panel.querySelector('#ops-import-file').textContent=`${selected.name} · ${(selected.size/1024).toFixed(1)} KB`;panel.querySelector('#ops-import-preview').disabled=false;}catch(error){toast(error.message,'error');}});
-    panel.querySelector('#ops-import-form')?.addEventListener('submit',async event=>{event.preventDefault();if(!selected)return;const form=new FormData(event.currentTarget);try{const preview=await api.importPreview({type:form.get('type'),format:selected.format,content:selected.content,collisionPolicy:form.get('collisionPolicy')});const host=panel.querySelector('#ops-import-preview-result');host.innerHTML=`<div class="ops-status-line">${badge(preview.summary.invalid?'COM ERROS':'PRONTO')}<span>${preview.summary.total} linhas · ${preview.summary.valid} válidas · ${preview.summary.invalid} inválidas</span>${preview.summary.invalid?'<span>Corrija o arquivo antes do commit.</span>':`<button class="ops-primary" id="ops-import-commit">Confirmar importação</button>`}</div>`;host.querySelector('#ops-import-commit')?.addEventListener('click',async()=>{try{await api.commitImport(preview.batchId);toast('Importação concluída.','success');}catch(error){toast(error.message,'error');}});}catch(error){toast(error.message,'error');}});
+    let selected=null, sheetInfo=null, edited=false, revision=0, busy=false;
+    const form=panel.querySelector('#ops-import-form');
+    const typeInput=form.elements.type;
+    const policyInput=form.elements.collisionPolicy;
+    const host=panel.querySelector('#ops-sheet-assistant');
+    const result=panel.querySelector('#ops-import-preview-result');
+    const previewButton=panel.querySelector('#ops-import-preview');
+    const mandatory=panel.querySelector('#ops-sheet-required');
+    const csvCell=value=>'"'+String(value??'').replace(/"/g,'""')+'"';
+    function invalidate(){
+      revision++;
+      result.replaceChildren();
+      previewButton.disabled=busy||!sheetInfo;
+    }
+    function download(file){
+      const content=file.format==='xlsx'?Uint8Array.from(atob(file.content),c=>c.charCodeAt(0)):file.content;
+      const blob=new Blob([content],{type:file.format==='xlsx'?'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet':'text/csv;charset=utf-8'});
+      const url=URL.createObjectURL(blob);
+      const link=document.createElement('a');
+      link.href=url;link.download=file.filename;document.body.appendChild(link);link.click();link.remove();
+      setTimeout(()=>URL.revokeObjectURL(url),1000);
+    }
+    function inputForInspect(sheetName){
+      return {type:typeInput.value,format:selected.format,content:selected.content,sheetName};
+    }
+    function renderAssistant(info){
+      const sheetSelect=info.sheets.length>1?'<label>Aba<select id="ops-sheet-tab" class="ops-input">'+info.sheets.map(name=>'<option '+(name===info.selectedSheet?'selected':'')+' value="'+esc(name)+'">'+esc(name)+'</option>').join('')+'</select></label>':'';
+      const mapping=info.fields.map(field=>'<label>'+esc(field.label)+(field.required?' <strong>(obrigatório)</strong>':field.priceChoice?' <strong>(escolha um formato de preço)</strong>':'')+'<select class="ops-input" data-sheet-field="'+esc(field.key)+'"><option value="">Não importar</option>'+info.headers.map(header=>'<option '+(info.mapping[field.key]===header?'selected':'')+' value="'+esc(header)+'">'+esc(header)+'</option>').join('')+'</select></label>').join('');
+      const table='<div class="ops-table-wrap" style="max-height:360px;overflow:auto"><table class="ops-table"><thead><tr><th>Linha</th>'+info.headers.map(header=>'<th>'+esc(header)+'</th>').join('')+'</tr></thead><tbody>'+info.rows.map((item,index)=>'<tr><td>'+item.rowNumber+'</td>'+info.headers.map((header,column)=>'<td>'+(info.editable?'<input class="ops-input" aria-label="'+esc(header+' linha '+item.rowNumber)+'" data-sheet-row="'+index+'" data-sheet-column="'+column+'" value="'+esc(item.row[header])+'">':esc(item.row[header]))+'</td>').join('')+'</tr>').join('')+'</tbody></table></div>';
+      host.innerHTML='<div class="ops-card"><h3>Mapeamento das colunas</h3><p class="ops-muted">'+info.total+' linhas. Confirme o destino de cada coluna antes de gerar a prévia.</p>'+sheetSelect+'<div class="ops-form-grid">'+mapping+'</div><h3>'+ (info.editable?'Planilha editável':'Amostra da planilha (lote grande)')+'</h3>'+table+'</div>';
+      host.querySelector('#ops-sheet-tab')?.addEventListener('change',event=>void inspect(event.target.value));
+      host.querySelectorAll('[data-sheet-field]').forEach(el=>el.addEventListener('change',invalidate));
+      host.querySelectorAll('[data-sheet-row]').forEach(el=>el.addEventListener('input',()=>{edited=true;invalidate();}));
+    }
+    async function inspect(sheetName){
+      if(!selected)return;
+      sheetInfo=null;edited=false;invalidate();const token=revision;
+      host.textContent='Lendo planilha...';
+      try{
+        const info=await api.request('/api/v1/imports/inspect',{method:'POST',body:inputForInspect(sheetName)});
+        if(token!==revision)return;
+        sheetInfo=info;renderAssistant(info);previewButton.disabled=busy;
+      }catch(error){if(token===revision){host.textContent='';toast(error.message,'error');}}
+    }
+    async function exportFile(format,template,edit=false){
+      try{
+        const file=await api.request('/api/v1/imports/export',{method:'POST',body:{type:typeInput.value,format,template}});
+        if(edit){
+          selected={name:file.filename,format:file.format,content:file.content};
+          panel.querySelector('#ops-import-file').textContent=file.filename;
+          policyInput.value='UPDATE';await inspect();
+        }else download(file);
+      }catch(error){toast(error.message,'error');}
+    }
+    panel.querySelector('#ops-sheet-template').addEventListener('click',()=>void exportFile('xlsx',true));
+    panel.querySelector('#ops-sheet-export').addEventListener('click',()=>void exportFile('xlsx',false));
+    panel.querySelector('#ops-sheet-csv').addEventListener('click',()=>void exportFile('csv',false));
+    panel.querySelector('#ops-sheet-edit').addEventListener('click',()=>void exportFile('xlsx',false,true));
+    typeInput.addEventListener('change',()=>{mandatory.hidden=typeInput.value!=='menu';if(selected)void inspect();else invalidate();});
+    policyInput.addEventListener('change',invalidate);
+    panel.querySelector('#ops-import-pick').addEventListener('click',async()=>{
+      try{
+        const file=await root.artisysDesktop.imports.pickFile();if(!file)return;
+        if(!['csv','xlsx'].includes(file.format))throw new Error('Selecione CSV ou XLSX.');
+        selected=file;panel.querySelector('#ops-import-file').textContent=file.name;await inspect();
+      }catch(error){toast(error.message,'error');}
+    });
+    form.addEventListener('submit',async event=>{
+      event.preventDefault();if(!selected||!sheetInfo||busy)return;
+      const mapping=Object.fromEntries(Array.from(host.querySelectorAll('[data-sheet-field]'),el=>[el.dataset.sheetField,el.value]));
+      let body={...inputForInspect(sheetInfo.selectedSheet),mapping,collisionPolicy:policyInput.value};
+      if(edited){
+        const rows=sheetInfo.rows.map(item=>sheetInfo.headers.map(header=>item.row[header]));
+        host.querySelectorAll('[data-sheet-row]').forEach(el=>{rows[Number(el.dataset.sheetRow)][Number(el.dataset.sheetColumn)]=el.value;});
+        body={...body,format:'csv',sheetName:undefined,content:[sheetInfo.headers,...rows].map(row=>row.map(csvCell).join(';')).join('\n')};
+      }
+      busy=true;invalidate();const token=revision;
+      try{
+        const preview=await api.importPreview(body);
+        if(token!==revision)return;
+        const errors=preview.errors||[];
+        const messages=errors.slice(0,100).map(error=>'<tr><td>'+esc(error.rowNumber)+'</td><td>'+esc(error.message)+'</td></tr>').join('');
+        result.innerHTML='<div class="ops-status-line">'+badge(preview.summary.invalid?'COM ERROS':'PRONTO')+'<span>'+preview.summary.total+' linhas · '+preview.summary.create+' novas · '+preview.summary.update+' atualizações · '+preview.summary.skip+' ignoradas · '+preview.summary.invalid+' inválidas</span></div>'+
+          (errors.length?'<div class="ops-table-wrap"><table class="ops-table"><thead><tr><th>Linha</th><th>Erro</th></tr></thead><tbody>'+messages+'</tbody></table></div><button id="ops-sheet-errors" class="ops-secondary" type="button">Exportar todos os erros CSV</button>':preview.status==='COMMITTED'?'<p>Lote já importado.</p>':'<button class="ops-primary" type="button" id="ops-import-commit">Confirmar importação</button>');
+        result.querySelector('#ops-sheet-errors')?.addEventListener('click',()=>{
+          const safe=value=>csvCell(/^\s*[=+\-@\t\r]/.test(String(value))?"'"+value:value);
+          download({filename:'erros-importacao.csv',format:'csv',content:'\uFEFF'+[['Linha','Erro'],...errors.map(e=>[e.rowNumber,e.message])].map(row=>row.map(safe).join(';')).join('\r\n')});
+        });
+        result.querySelector('#ops-import-commit')?.addEventListener('click',async e=>{
+          if(token!==revision||busy)return;const button=e.currentTarget;busy=true;button.disabled=true;previewButton.disabled=true;
+          try{await api.commitImport(preview.batchId);toast('Importação concluída.','success');if(token===revision){result.textContent='Importação concluída.';}}
+          catch(error){toast(error.message,'error');if(token===revision)button.disabled=false;}
+          finally{busy=false;previewButton.disabled=!sheetInfo;}
+        });
+      }catch(error){toast(error.message,'error');}
+      finally{busy=false;previewButton.disabled=!sheetInfo;}
+    });
     panel.querySelector('#ops-create-diagnostics')?.addEventListener('click',async()=>{try{const result=await api.createDiagnostics();toast(`Diagnóstico gerado: ${result.fileName}`,'success');}catch(error){toast(error.message,'error');}});
   }
 
