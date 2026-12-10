@@ -14,3 +14,18 @@ O ArtiSys PDV 1.0 aceita **CSV UTF-8** e **XLSX** para implantação inicial sem
 SKU, código de barras e documentos são normalizados. O hash do conteúdo e o batch id impedem duplicação ao repetir o mesmo lote. Estoque inicial é aplicado pelo serviço de inventário como movimento de abertura/ajuste, nunca por alteração direta do saldo.
 
 Antes de uma migração extensa, crie e valide um backup manual.
+
+## Planilhas operacionais
+
+Em Configurações > Importação assistida, escolha Produtos, Cardápio, Categorias, Clientes, Fornecedores ou Estoque inicial.
+
+- Baixe o modelo Excel ou exporte os dados atuais em Excel/CSV.
+- Selecione a aba e confirme o mapeamento de colunas. A detecção usa nomes conhecidos; formatos de preço em reais e centavos são distintos.
+- No cardápio, **Nome, Preço e Quantidade** são obrigatórios. Quantidade zero é válida e negativa não é permitida. O controle de estoque fica ativo. A quantidade representa o saldo do estoque principal, não um acréscimo.
+- Use "Editar planilha atual" para editar até 500 linhas e 10.000 células dentro do sistema; lotes maiores permanecem importáveis pelo arquivo, com limite de 10.000 linhas.
+- Para atualizar, preserve o ID exportado ou use SKU/código de barras. Campos vazios em produtos não substituem dados existentes. Identificadores conflitantes e duplicidades internas são rejeitados.
+- Revise as contagens e erros; exporte o CSV de erros quando necessário. Nenhuma linha é aplicada antes da confirmação.
+- Alterações concorrentes após a prévia abortam a transação. Movimentos de estoque e alterações de cadastro são auditados.
+- O recurso usa o servidor local existente e a biblioteca XLSX já instalada; não depende de serviços pagos.
+
+Não existe reversão automática de lotes confirmados. Antes de importações extensas, mantenha backup validado.
