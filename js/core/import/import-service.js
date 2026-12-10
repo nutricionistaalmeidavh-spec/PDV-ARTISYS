@@ -55,7 +55,10 @@ function createImportService({db,catalog,inventory,authorization=null,now=()=>ne
   if (['products','menu','inventory'].includes(type)) {
    if (present(row.sku)) data.sku = normalizeDigits(row.sku);
    if (present(row.barcode)) data.barcode = normalizeDigits(row.barcode);
-   if (present(row.quantity)) data.quantity = parseNumber(row.quantity,'Quantidade');
+   if (present(row.quantity)) {
+    data.quantity = parseNumber(row.quantity,'Quantidade');
+    if(data.quantity!==Number(data.quantity.toFixed(3))||!Number.isSafeInteger(Math.round(data.quantity*1000)))throw new Error('Quantidade deve ter até três casas decimais e estar dentro do limite.');
+   }
    if (type !== 'inventory') {
     if (present(row.unit)) data.unit = upper(row.unit,'UN');
     for (const [cents,reais] of [['salePriceCents','salePrice'],['costCents','costPrice']]) {
@@ -153,6 +156,12 @@ function createImportService({db,catalog,inventory,authorization=null,now=()=>ne
   const parsed=sheets.readSheet({format:fmt,content:raw,sheetName});
   const resolved=sheets.resolveMapping(kind,parsed.headers,mapping);
   const hash=sha256(JSON.stringify([raw,parsed.selectedSheet,Object.entries(resolved).sort()]));
+  // Preserve idempotency for previously imported canonical files without remapping.
+  const automatic=sheets.resolveMapping(kind,parsed.headers);
+  if(!sheetName&&JSON.stringify(Object.entries(automatic).sort())===JSON.stringify(Object.entries(resolved).sort())){
+   const legacy=db.prepare('SELECT * FROM import_batches WHERE type=? AND format=? AND content_hash=? AND collision_policy=?').get(kind,fmt,sha256(raw),policy);
+   if(legacy)return mapBatch(legacy);
+  }
   const existing=db.prepare('SELECT * FROM import_batches WHERE type=? AND format=? AND content_hash=? AND collision_policy=?').get(kind,fmt,hash,policy);
   if(existing)return mapBatch(existing);
   if(!parsed.rows.length)throw new Error('Planilha sem linhas de dados.');
@@ -201,7 +210,7 @@ function createImportService({db,catalog,inventory,authorization=null,now=()=>ne
   }[type];
   let records=[];
   if(!template){
-   if(['products','menu','inventory'].includes(type))records=catalog.listProducts().filter(p=>type!=='menu'||p.menuEnabled).map(p=>({...p,quantity:inventory.getBalance(p.id),salePrice:p.salePriceCents/100}));
+   if(['products','menu','inventory'].includes(type))records=catalog.listProducts().filter(p=>type!=='menu'||p.menuEnabled).map(p=>({...p,quantity:type==='products'&&!p.trackStock?'':inventory.getBalance(p.id),salePrice:p.salePriceCents/100}));
    else records=type==='categories'?catalog.listCategories():type==='customers'?catalog.listCustomers():catalog.listSuppliers();
   }
   if(records.length>10000)throw new Error('Exportação excede 10.000 linhas; não serão descartados registros.');
