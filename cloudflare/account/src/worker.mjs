@@ -928,13 +928,34 @@ async function registrarPetshopEmail(store,licenseId,email,accountId,delivery,cr
 }
 
 async function pospdvRelease(env){
+  const sender=env.POSPDV_RELEASE_FETCH||fetch;
+  const prefix='https://github.com/nutricionistaalmeidavh-spec/POSPDV/releases/';
+  const options=()=>({headers:{accept:'application/vnd.github+json','user-agent':'ArtiSys-License-Center'},redirect:'manual',signal:AbortSignal.timeout(6500)});
+  const installer=tag=>{
+    const match=/^v(\d+\.\d+\.\d+)$/.exec(tag||'');
+    return match?prefix+'download/'+tag+'/POSPDV-Setup-'+match[1]+'.exe':null;
+  };
   try{
-    const response=await (env.POSPDV_RELEASE_FETCH||fetch)('https://api.github.com/repos/nutricionistaalmeidavh-spec/POSPDV/releases/latest',{headers:{accept:'application/vnd.github+json','user-agent':'ArtiSys-License-Center'},redirect:'manual',signal:AbortSignal.timeout(6500)});
-    if(!response.ok)return null;
-    const release=await response.json(),match=/^v(\d+\.\d+\.\d+)$/.exec(release.tag_name||'');
-    if(!match||release.draft||release.prerelease)return null;
-    const name='POSPDV-Setup-'+match[1]+'.exe',expected='https://github.com/nutricionistaalmeidavh-spec/POSPDV/releases/download/'+release.tag_name+'/'+name;
-    return release.assets?.some(a=>a.name===name&&a.browser_download_url===expected)?expected:null;
+    const response=await sender('https://api.github.com/repos/nutricionistaalmeidavh-spec/POSPDV/releases/latest',{...options(),cf:{cacheTtl:60,cacheEverything:true}});
+    if(response.ok){
+      const release=await response.json(),expected=installer(release.tag_name);
+      if(expected&&!release.draft&&!release.prerelease&&release.assets?.some(a=>a.name===expected.split('/').pop()&&a.browser_download_url===expected))return expected;
+    }
+  }catch{}
+  // GitHub's public latest-release redirect does not consume REST API rate limits.
+  // Resolve only the official stable tag and confirm the installer exists before issuing licenses.
+  try{
+    const latest=await sender(prefix+'latest',{...options(),headers:{'user-agent':'ArtiSys-License-Center'}});
+    if(![301,302,303,307,308].includes(latest.status)||!latest.headers.get('location'))return null;
+    const tagUrl=new URL(latest.headers.get('location'),prefix+'latest').href;
+    if(!tagUrl.startsWith(prefix+'tag/'))return null;
+    const expected=installer(tagUrl.slice((prefix+'tag/').length));
+    if(!expected)return null;
+    const asset=await sender(expected,{...options(),method:'HEAD',headers:{'user-agent':'ArtiSys-License-Center'}});
+    if(asset.ok)return expected;
+    if(![301,302,303,307,308].includes(asset.status)||!asset.headers.get('location'))return null;
+    const location=new URL(asset.headers.get('location'),expected);
+    return location.protocol==='https:'&&['release-assets.githubusercontent.com','objects.githubusercontent.com','github-releases.githubusercontent.com'].includes(location.hostname)?expected:null;
   }catch{return null}
 }
 async function registrarPospdvEmail(store,licenseId,email,accountId,delivery,createdAt){
