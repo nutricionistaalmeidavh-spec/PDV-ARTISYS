@@ -220,7 +220,7 @@ class D1AccountStore{
     await this.saveRecoveryToken({id:tokenId,accountId:row.account_id,email,installationId,tokenDigest:codeDigest,attempts:0,createdAt,expiresAt});
     return {accountId:row.account_id,tokenId};
   }
-  async consumeActivationToken(id,usedAt){await this.db.prepare('UPDATE activation_tokens SET used_at=? WHERE id=? AND used_at IS NULL').bind(usedAt,id).run();}
+  async consumeActivationToken(id,usedAt){const result=await this.db.prepare('UPDATE activation_tokens SET used_at=? WHERE id=? AND used_at IS NULL AND expires_at>? AND attempts<?').bind(usedAt,id,usedAt,ACTIVATION_MAX_ATTEMPTS).run();return Number(result.meta?.changes||0)===1;}
   async saveRecoveryToken(token){
     await this.db.prepare(`INSERT INTO password_recovery_tokens(id,account_id,email_normalized,installation_id,token_digest,attempts,expires_at,used_at,created_at)
       VALUES(?,?,?,?,?,0,?,NULL,?)`).bind(token.id,token.accountId,token.email,token.installationId||null,token.tokenDigest,token.expiresAt,token.createdAt).run();
@@ -373,7 +373,8 @@ async function verifyActivation(request,env){
   if(['WPPPROSPECTOR','PETSHOP','POSPDV'].includes(product)){
     if(!await store.registerCRMInstallation(installation,product==='WPPPROSPECTOR'?Number(license.maxDevices||3):1))return json({error:'Limite de computadores desta licenca atingido. Desative um dispositivo na Central antes de ativar outro.'},409);
   }else await store.saveInstallation(installation);
-  await store.consumeActivationToken(token.id,now);
+  const consumed=await store.consumeActivationToken(token.id,now);
+  if(product==='POSPDV'&&consumed!==true)return json({error:'Codigo ja utilizado ou expirado.'},400);
   return json({licenseId:license.id,accountEmail:email,product,expiresAt:license.expiresAt||null,activatedAt:now,...(entitlement?{entitlement}:{})});
 }
 

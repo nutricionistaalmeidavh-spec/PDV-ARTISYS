@@ -10,7 +10,7 @@ class MemoryStore {
   async saveActivationToken(token){this.tokens.push({...token});}
   async authorizeWelcomeRelay({tokenId,at}){const x=this.tokens.find(t=>t.id===tokenId);if(!x||x.welcomedAt||x.usedAt||x.expiresAt<=at)return false;x.welcomedAt=at;return true;}
   async findActivationToken({email,digest,now,product='PDV'}){return [...this.tokens].reverse().find(x=>x.email===email&&(x.product||'PDV')===product&&x.tokenDigest===digest&&!x.usedAt&&x.expiresAt>now)||null;}
-  async consumeActivationToken(id,usedAt){const x=this.tokens.find(t=>t.id===id);if(x)x.usedAt=usedAt;}
+  async consumeActivationToken(id,usedAt){const x=this.tokens.find(t=>t.id===id);if(!x||x.usedAt||x.expiresAt<=usedAt)return false;x.usedAt=usedAt;return true;}
   async saveInstallation(record){this.installations.set(record.installationId,{...record});}
   async findInstallation(id){const row=this.installations.get(id);if(!row)return null;const license=this.licenses.find(x=>x.id===row.licenseId);return {...row,status:license?.status||'CANCELLED',expiresAt:license?.expiresAt||null,product:license?.product||'PDV'};}
   async provisionLicense({email,product='PDV',expiresAt,maxDevices=null,codeDigest,codeExpiresAt,createdAt}){
@@ -691,9 +691,11 @@ test('POSPDV has independent signed activation, delivery and single-use email re
   const issue=await handleRequest(request('/v1/admin/licenses',{method:'POST',headers:cookieHeaders(cookie),body:JSON.stringify({email,product:'POSPDV'})}),e);
   assert.equal(issue.status,201);
   const license=await issue.json();assert.equal(license.delivery.status,'sent');assert.equal(welcome.code,license.code);
-  const activate=await handleRequest(request('/v1/activation/verify',{method:'POST',body:JSON.stringify({email,installationId,product:'POSPDV',code:license.code})}),e);
-  assert.equal(activate.status,200);
-  const result=await activate.json();assert.equal(result.entitlement.payload.product,'POSPDV');
+  const activate=()=>handleRequest(request('/v1/activation/verify',{method:'POST',body:JSON.stringify({email,installationId,product:'POSPDV',code:license.code})}),e);
+  const concurrent=await Promise.all([activate(),activate()]);
+  assert.equal(concurrent.filter(x=>x.status===200).length,1);
+  assert.equal(concurrent.filter(x=>x.status===400).length,1);
+  const result=await concurrent.find(x=>x.status===200).json();assert.equal(result.entitlement.payload.product,'POSPDV');
   const recover=await handleRequest(request('/v1/password-recovery/request',{method:'POST',body:JSON.stringify({email,installationId,product:'POSPDV'})}),e);
   assert.equal(recover.status,202);assert.ok(recovery);
   const verify=()=>handleRequest(request('/v1/password-recovery/verify',{method:'POST',body:JSON.stringify({email,installationId,product:'POSPDV',code:recovery.code})}),e);
