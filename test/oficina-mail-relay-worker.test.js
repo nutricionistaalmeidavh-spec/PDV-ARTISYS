@@ -143,3 +143,17 @@ test('Financeiro recovery relay checks authorization before delivering one-time 
   assert.match(messages[0].text,/15 minutos/);
  }finally{globalThis.fetch=originalFetch;}
 });
+
+test('POSPDV welcome and recovery mail use the right product after authorization',async()=>{
+ const original=globalThis.fetch,sent=[];
+ try{
+  globalThis.fetch=async()=>Response.json({authorized:true,product:'POSPDV'});
+  const payload={email:'pospdv@example.com',licenseId:'license-pospdv-123',product:'POSPDV',code:'123456',codeExpiresAt:new Date(Date.now()+172800000).toISOString(),issuedAt:new Date().toISOString(),signature:'a'.repeat(64)};
+  const env={EMAIL:{send:async m=>sent.push(m)}};
+  const req=(route,data)=>new Request('https://oficina-mail.artisys.dev'+route,{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify(data)});
+  assert.equal((await worker.fetch(req('/welcome-pospdv',payload),env)).status,202);
+  assert.match(sent[0].text,/\/download\/pospdv/);
+  assert.equal((await worker.fetch(req('/send',{email:payload.email,installationId:'pospdv-12345',code:payload.code,issuedAt:payload.issuedAt,signature:payload.signature}),env)).status,202);
+  assert.match(sent[1].subject,/POSPDV/);
+ }finally{globalThis.fetch=original;}
+});

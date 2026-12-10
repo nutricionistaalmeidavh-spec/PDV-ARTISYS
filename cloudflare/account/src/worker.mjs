@@ -383,7 +383,7 @@ async function requestPasswordRecovery(request,env){
   if(!email||!installationId)return json({accepted:true},202);
   const store=await readyStore(env);
   const record=await store.findInstallation(installationId),now=new Date().toISOString();
-  if(!activeInstallation(record,now)||normalizeEmail(record.accountEmail)!==email)
+  if(!activeInstallation(record,now)||normalizeEmail(record.accountEmail)!==email||(body.product==='POSPDV'&&record.product!=='POSPDV'))
     return json({accepted:true},202);
   if(!['OFICINA','POSPDV'].includes(record.product))
     return json({accepted:true,message:'Solicite o codigo de recuperacao ao administrador ArtiSys.'},202);
@@ -432,7 +432,7 @@ async function authorizeMailRelay(request,env){
   if(!token||token.createdAt!==issuedAt)return json({authorized:false},403);
   if(!await store.authorizeRecoveryRelay({tokenId:token.id,at:now}))
     return json({authorized:false},403);
-  return json({authorized:true,product:installation.product});
+  return json(installation.product==='POSPDV'?{authorized:true,product:'POSPDV'}:{authorized:true});
 }
 
 async function verifyPasswordRecovery(request,env){
@@ -449,7 +449,7 @@ async function verifyPasswordRecovery(request,env){
     return json({error:'Codigo de recuperacao invalido ou expirado.'},400);
   }
   const installation=await store.findInstallation(installationId);
-  if(body.product==='POSPDV'&&(!activeInstallation(installation,now)||installation.product!=='POSPDV'||normalizeEmail(installation.accountEmail)!==email))return json({error:'Instalacao invalida.'},403);
+  if((body.product==='POSPDV'||installation?.product==='POSPDV')&&(!activeInstallation(installation,now)||installation.product!=='POSPDV'||body.product!=='POSPDV'||normalizeEmail(installation.accountEmail)!==email))return json({error:'Instalacao invalida.'},403);
   const consumed=await store.consumeRecoveryToken(token.id,now);
   if(consumed===false)return json({error:'Codigo ja utilizado ou expirado.'},400);
   return json({verified:true,accountEmail:email,installationId});
