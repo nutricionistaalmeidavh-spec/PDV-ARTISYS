@@ -35,7 +35,7 @@ const labels = {
   trackStock: 'Controlar estoque', quantity: 'Quantidade no estoque principal',
   document: 'CPF/CNPJ', phone: 'Telefone', email: 'E-mail',
 };
-const canonical = value => String(value ?? '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().replace(/[^a-z0-9]/g, '');
+const canonical = value => String(value ?? '').replace(/\s*\(obrigatóri[oa]\)\s*$/i, '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().replace(/[^a-z0-9]/g, '');
 const present = value => value !== undefined && value !== null && String(value).trim() !== '';
 function schema(type) {
   if (!Object.hasOwn(types, type)) throw new Error('Tipo de importação inválido.');
@@ -149,7 +149,7 @@ function inspect(input) {
   return {
     headers, sheets, selectedSheet, total: rows.length,
     mapping: suggestMapping(input.type, headers),
-    fields: schema(input.type).map(key => ({ key, label: labels[key] })),
+    fields: schema(input.type).map(key => ({ key, label: labels[key], required: input.type === 'menu' && ['name', 'quantity'].includes(key), priceChoice: input.type === 'menu' && ['salePrice', 'salePriceCents'].includes(key) })),
     // Full editable grid only for bounded files; large files retain original bytes.
     editable: rows.length <= 500 && rows.length * headers.length <= 10000,
     rows: rows.length <= 500 && rows.length * headers.length <= 10000 ? rows : rows.slice(0, 10),
