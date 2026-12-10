@@ -815,7 +815,7 @@ async function adminRoute(request,env,url){
   if(request.method==='POST'&&url.pathname==='/v1/admin/recovery'){
     const body=await readBody(request),email=normalizeEmail(body.email),installationId=normalizeInstallationId(body.installationId);if(!email||!installationId)return json({error:'E-mail ou instalacao invalidos.'},400);
     const pepper=recoveryPepper(env);if(!pepper)return json({error:'RECOVERY_PEPPER ausente.'},503);
-    const code=randomCode(),createdAt=new Date().toISOString(),expiresAt=new Date(Date.now()+RECOVERY_TTL_MS).toISOString(),codeDigest=await digestToken({pepper,email,code});
+    const code=randomCode(),createdAt=new Date().toISOString(),expiresAt=new Date(Date.parse(createdAt)+RECOVERY_TTL_MS).toISOString(),codeDigest=await digestToken({pepper,email,code});
     const result=await store.createRecoveryForInstallation({installationId,email,codeDigest,createdAt,expiresAt});if(!result)return json({error:'Instalacao ativa nao encontrada para este e-mail.'},404);return json({email,installationId,code,expiresAt},201);
   }
   return json({error:'Rota administrativa nao encontrada.'},404);
