@@ -1,11 +1,11 @@
 ArtiSys PDV Windows release trigger
-requested_for=publish-caixa-cancelar-venda-perfil-caixa-com-cancelamento
-requested_at=2026-11-28
+requested_for=publish-trocar-de-computador-backup-pendrive
+requested_at=2026-12-13
 target_platform=windows-x64
 expected_next_stable_version=auto
-source_main_sha=d141bcb4a157b1d4909b56218851052584f5bb60
-changes=PR-228-caixa-cancela-venda-aberta-suspensa-sem-403-botao-cancelar-venda-concluida-no-detalhe-perfil-opcional-caixa-com-cancelamento-migracao-v37
-reason=client-requested-jamily-caixa-cancelar-venda-main-verify-green
+source_main_sha=734e933b5913f951be7af992af8e704b2334878b
+changes=PR-237-terminal-sem-pc-principal-desvincular-sem-login-backup-no-pendrive-restaurar-na-primeira-tela
+reason=client-requested-jamily-migrar-pc-principal-fetch-failed
 constraints=non-fiscal-local-first-open-source-no-mandatory-paid-services-preserve-sales-stocks-history-offline-first
 requires=full-verify-windows-build-signature-manifest-updater-metadata-qa-before-release
 publish=stable-github-release-if-and-only-if-all-workflow-gates-pass
