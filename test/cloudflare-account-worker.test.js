@@ -3,6 +3,37 @@
 const test=require('node:test');
 const assert=require('node:assert/strict');
 
+test('NutriWay central, relay, download e ativação por e-mail',async()=>{
+ const {handleRequest}=await loadWorker(),e=env(),messages=[];
+ const mailer=(await import('../cloudflare/oficina-password-mailer/worker.mjs')).default;
+ const {cookie}=await login(handleRequest,e),headers=cookieHeaders(cookie);
+ const email='qa@example.invalid',product='NUTRIWAY';
+ const issue=()=>handleRequest(request('/v1/admin/licenses',{method:'POST',headers,body:JSON.stringify({email,product})}),e);
+ assert.equal((await issue()).status,503);
+ e.NUTRIWAY_RELEASE_TAG='v1.0.0';
+ const name='NutriWay-1.0.0-windows-x64-setup.exe',asset='https://github.com/nutricionistaalmeidavh-spec/NutriWay/releases/download/v1.0.0/'+name;
+ e.NUTRIWAY_RELEASE_FETCH=async()=>Response.json({tag_name:'v1.0.0',assets:[{name,size:42,state:'uploaded',browser_download_url:asset}]});
+ e.MAIL_RELAY_FETCH=async(url,options)=>{
+ const old=globalThis.fetch;
+ try{
+ globalThis.fetch=async(u,o)=>handleRequest(new Request(u,o),e);
+ return await mailer.fetch(new Request(url,options),{EMAIL:{send:async m=>messages.push(m)}});
+ }finally{globalThis.fetch=old}
+ };
+ const r=await issue(),data=await r.json();
+ assert.equal(r.status,201);
+ assert.equal(data.delivery.status,'sent');
+ assert.equal(messages[0].to,email);
+ assert.ok(messages[0].text.includes(data.code));
+ const ticket=messages[0].text.match(/Código de download: (\S+)/)[1];
+ const download=mail=>handleRequest(new Request('https://pdv-artisys.sistema-artisys.workers.dev/download/nutriway',{method:'POST',body:new URLSearchParams({email:mail,ticket})}),e);
+ assert.equal((await download('outro@example.invalid')).status,403);
+ assert.equal((await download(email)).headers.get('location'),asset);
+ const activate=mail=>handleRequest(request('/v1/activation/verify',{method:'POST',body:JSON.stringify({product,email:mail,code:data.code,installationId:'nutriway-qa-0001'})}),e);
+ assert.equal((await activate('outro@example.invalid')).status,400);
+ assert.equal((await activate(email)).status,200);
+ assert.equal((await activate(email)).status,400);
+});
 class MemoryStore {
   constructor(){this.accounts=new Map();this.licenses=[];this.tokens=[];this.recoveryTokens=[];this.installations=new Map();this.adminSessions=[];}
   async findAccount(email){return this.accounts.get(email)||null;}

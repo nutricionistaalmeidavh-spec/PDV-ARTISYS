@@ -53,7 +53,7 @@ export default {async fetch(request,env){
       return json({accepted:true},202);
     }catch{return json({error:'Delivery unavailable'},503)}
   }
-  if(['/welcome','/welcome-almoxarifado','/welcome-petshop','/welcome-pospdv','/welcome-marketpdv'].includes(url.pathname)){
+  if(['/welcome','/welcome-nutriway','/welcome-almoxarifado','/welcome-petshop','/welcome-pospdv','/welcome-marketpdv'].includes(url.pathname)){
     if(request.method!=='POST')return json({error:'Method not allowed'},405);
     if(!String(request.headers.get('content-type')||'').startsWith('application/json'))
       return json({error:'Invalid content type'},415);
@@ -62,8 +62,8 @@ export default {async fetch(request,env){
     const {email,licenseId,code,codeExpiresAt,issuedAt,signature}=payload||{};
     // Sem campo 'product' mantém a compatibilidade dos tickets existentes da Loja Roupas.
     const product=payload?.product==null?'LOJA_ROUPAS':String(payload.product);
-    if(!['LOJA_ROUPAS','ALMOXARIFADO','PETSHOP','POSPDV','MARKETPDV'].includes(product))return json({error:'Unsupported product'},400);
-    if(url.pathname!==({LOJA_ROUPAS:'/welcome',ALMOXARIFADO:'/welcome-almoxarifado',PETSHOP:'/welcome-petshop',POSPDV:'/welcome-pospdv',MARKETPDV:'/welcome-marketpdv'}[product]))return json({error:'Incorrect welcome route for product'},400);
+    if(!['LOJA_ROUPAS','NUTRIWAY','ALMOXARIFADO','PETSHOP','POSPDV','MARKETPDV'].includes(product))return json({error:'Unsupported product'},400);
+    if(url.pathname!==({NUTRIWAY:'/welcome-nutriway',LOJA_ROUPAS:'/welcome',ALMOXARIFADO:'/welcome-almoxarifado',PETSHOP:'/welcome-petshop',POSPDV:'/welcome-pospdv',MARKETPDV:'/welcome-marketpdv'}[product]))return json({error:'Incorrect welcome route for product'},400);
     if(typeof email!=='string'||email.length>254||!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)||
        typeof licenseId!=='string'||!/^[A-Za-z0-9_-]{3,128}$/.test(licenseId)||
        !/^[0-9]{6}$/.test(String(code||''))||!/^[a-f0-9]{64}$/i.test(String(signature||''))||
@@ -80,10 +80,24 @@ export default {async fetch(request,env){
       if(authorization?.authorized!==true||(product!=='LOJA_ROUPAS'&&authorization.product!==product)||
          (authorization.product&&authorization.product!==product))
         return json({error:'Authorization rejected'},403);
-      const subject=product==='MARKETPDV'?'MarketPDV | Instalação e ativação':product==='POSPDV'?'POSPDV ArtiSys | Instalação e ativação':product==='PETSHOP'?'PetShop ArtiSys | Instalação, licença e manual':product==='ALMOXARIFADO'
+      if(product==='NUTRIWAY'&&!authorization.downloadCode)return json({error:'Download unavailable'},503);
+      const subject=product==='NUTRIWAY'?'NutriWay | Download, instalação e ativação':product==='MARKETPDV'?'MarketPDV | Instalação e ativação':product==='POSPDV'?'POSPDV ArtiSys | Instalação e ativação':product==='PETSHOP'?'PetShop ArtiSys | Instalação, licença e manual':product==='ALMOXARIFADO'
         ?'ArtiSys Almoxarifado | Instalação, licença e manual'
         :'Loja Roupas ArtiSys | Instalação, licença e manual';
-      const text=product==='MARKETPDV'?'Olá!\n\nSeu MarketPDV está liberado.\nE-mail: '+email+'\nCódigo de ativação: '+code+'\nVálido até: '+codeExpiresAt+'\n\nInstalador Windows: https://pdv-artisys.sistema-artisys.workers.dev/download/marketpdv\n\nInstale o programa e crie o administrador local. Em Gestão > Licença, informe o e-mail e o código com conexão à internet. O código é de uso único. Não compartilhe.\nEquipe ArtiSys':product==='POSPDV'?'Olá!\n\nSeu POSPDV está liberado.\nE-mail: '+email+'\nCódigo: '+code+'\nVálido até: '+codeExpiresAt+'\n\nInstalador Windows: https://pdv-artisys.sistema-artisys.workers.dev/download/pospdv\n\nInstale, abra o sistema e informe o e-mail e código com internet. Crie o administrador local. Após a ativação, opere offline. Faça backups regulares.\n\nO código é de uso único. Não compartilhe.\nEquipe ArtiSys':product==='PETSHOP'?
+      const text=product==='NUTRIWAY'?[
+'Olá! A ArtiSys liberou seu NutriWay.','',
+'E-mail vinculado à licença: '+email,
+'Código de download: '+authorization.downloadCode,
+'Código de ativação de uso único: '+code,
+'Validade dos códigos: '+codeExpiresAt+' (UTC).','','Manual de instalação para Windows 64 bits',
+'1. Acesse https://pdv-artisys.sistema-artisys.workers.dev/download/nutriway',
+'2. Informe o e-mail acima e cole o código de download. Clique em Baixar instalador.',
+'3. Execute o instalador NutriWay e siga as instruções até Concluir.',
+'4. Com internet, abra o NutriWay. Digite o mesmo e-mail e o código de ativação de seis dígitos.',
+'5. Clique em Ativar NutriWay. Nas próximas aberturas o programa usará a licença salva, sem senha local.',
+'6. Proteja a conta do Windows e configure cópias de segurança em Configurações. Não compartilhe os códigos.',
+'','Se precisar de ajuda ou de um novo código, responda a este e-mail.','Equipe ArtiSys'
+].join('\n'):product==='MARKETPDV'?'Olá!\n\nSeu MarketPDV está liberado.\nE-mail: '+email+'\nCódigo de ativação: '+code+'\nVálido até: '+codeExpiresAt+'\n\nInstalador Windows: https://pdv-artisys.sistema-artisys.workers.dev/download/marketpdv\n\nInstale o programa e crie o administrador local. Em Gestão > Licença, informe o e-mail e o código com conexão à internet. O código é de uso único. Não compartilhe.\nEquipe ArtiSys':product==='POSPDV'?'Olá!\n\nSeu POSPDV está liberado.\nE-mail: '+email+'\nCódigo: '+code+'\nVálido até: '+codeExpiresAt+'\n\nInstalador Windows: https://pdv-artisys.sistema-artisys.workers.dev/download/pospdv\n\nInstale, abra o sistema e informe o e-mail e código com internet. Crie o administrador local. Após a ativação, opere offline. Faça backups regulares.\n\nO código é de uso único. Não compartilhe.\nEquipe ArtiSys':product==='PETSHOP'?
         'Olá!\\n\\nObrigado por adquirir o PetShop ArtiSys. Seu acesso comercial está liberado.\\n\\n'+
         'E-mail vinculado: '+email+'\\nCódigo de ativação: '+code+'\\nCódigo válido até: '+codeExpiresAt+
         '\\n\\nDOWNLOAD DIRETO — Windows 10/11 64 bits:\\nhttps://pdv-artisys.sistema-artisys.workers.dev/download/petshop'+
