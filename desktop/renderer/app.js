@@ -1826,8 +1826,24 @@ function openCategoryForm() {
       renderSidebar();
       document.body.dataset.activeRoute = 'home';
       renderHome();
+      const dataServer=state.config?.dataServer||{};
+      if(dataServer.selected&&dataServer.mode==='lan-client'){showPrincipalUnreachable(dataServer,error);return;}
       showToast(`Não foi possível conectar ao servidor configurado: ${error.message}`, 'error');
     }
+  }
+
+  function showPrincipalUnreachable(dataServer,error){
+    authOverlay.classList.remove('hidden');
+    authOverlay.innerHTML=`<section class="auth-card device-onboarding-card" data-principal-unreachable><div class="auth-logo">A</div><h1>PC principal não encontrado</h1><p>Este computador está configurado para usar os dados do PC principal em <strong>${escapeHtml(dataServer.serverUrl||'endereço não informado')}</strong>, mas ele não respondeu.</p><p>Confira se o PC principal está ligado, com o ArtiSys aberto e na mesma rede.</p><div class="device-choice-grid"><button type="button" class="device-choice-card" data-principal-retry><strong>Tentar novamente</strong><span>Use depois de ligar o PC principal ou conferir a rede.</span></button><button type="button" class="device-choice-card" data-principal-unlink><strong>Usar este computador como principal</strong><span>Desliga este computador do PC antigo. Depois escolha "Iniciar uma nova instalação" e restaure o backup da loja.</span></button></div><p class="device-discovery-status">Detalhe técnico: ${escapeHtml(error?.message||'falha de rede')}</p></section>`;
+    authOverlay.querySelector('[data-principal-retry]').addEventListener('click',()=>window.location.reload());
+    authOverlay.querySelector('[data-principal-unlink]').addEventListener('click',async event=>{
+      const button=event.currentTarget;
+      if(button.dataset.confirming!=='1'){button.dataset.confirming='1';button.innerHTML='<strong>Confirmar: desligar do PC antigo</strong><span>Clique de novo para confirmar. Nenhum dado da loja fica neste computador; os dados continuam no PC antigo e no backup.</span>';return;}
+      button.disabled=true;
+      try{await window.artisysDesktop.dataServer.unlinkUnreachable();await window.artisysDesktop.dataServer.restart();}
+      catch(unlinkError){button.disabled=false;showToast(unlinkError.message,'error');}
+    });
+    window.PdvUiLifecycle?.emit('auth:rendered',{surface:'principal-unreachable'});
   }
 
   async function openCheckoutSale(saleId) {

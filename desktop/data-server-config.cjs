@@ -72,8 +72,12 @@ function saveDataServerIntent(filePath, intent='new-installation') {
   const current=normalize({...read(filePath),selected:false,setupIntent:normalizedIntent},{requireTerminalKey:false});
   return writePersisted(filePath,current);
 }
+function resetDataServerConfig(filePath) {
+  // Volta ao estado de instalação nova: sem servidor externo, sem seleção feita.
+  return writePersisted(filePath,normalize({ mode:'local', selected:false },{ requireTerminalKey:false }));
+}
 function isHostMode(config) { return config.mode === 'lan-host'; }
 function isExternalMode(config) { return config.mode === 'lan-client' || config.mode === 'own-server'; }
 function publicDataServerConfig(config, terminalKeyConfigured = Boolean(config?.terminalKey)) { return { ...persistedConfig(config || normalize({}, {requireTerminalKey:false})), terminalKeyConfigured:Boolean(terminalKeyConfigured) }; }
 
-module.exports = { MODES, SETUP_INTENTS, normalize, loadDataServerConfig, saveDataServerConfig, saveDataServerIntent, isHostMode, isExternalMode, publicDataServerConfig };
+module.exports = { MODES, SETUP_INTENTS, normalize, loadDataServerConfig, saveDataServerConfig, saveDataServerIntent, resetDataServerConfig, isHostMode, isExternalMode, publicDataServerConfig };

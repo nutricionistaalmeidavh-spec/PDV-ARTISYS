@@ -27,7 +27,7 @@ const { createPdvHardwareRuntime } = require('./hardware-runtime.cjs');
 const { createHardwareConfigStore } = require('./hardware-config-store.cjs');
 const { createReceiptActions, registerReceiptIpc } = require('./receipt-actions.cjs');
 const { loadDataServerConfig, saveDataServerConfig, saveDataServerIntent, isHostMode, isExternalMode, publicDataServerConfig } = require('./data-server-config.cjs');
-const { migrateLegacyDataServerCredential, saveDataServerSelection, testDataServerTarget, pairDataServerTerminal } = require('./data-server-runtime.cjs');
+const { migrateLegacyDataServerCredential, saveDataServerSelection, testDataServerTarget, pairDataServerTerminal, unlinkUnreachableTerminal } = require('./data-server-runtime.cjs');
 const { createPaymentProviderStore, PAYGO_DOWNLOAD_URL } = require('./payment-provider-config.cjs');
 
 let mainWindow = null;
@@ -441,6 +441,16 @@ function registerIpc() {
     });
     acknowledgeInstallation({userData:app.getPath('userData'),version:productVersion});
     return { config:publicDataServerState(), restartRequired:true };
+  });
+  ipcMain.handle('artisys:data-server:unlink-unreachable', async () => {
+    const result=await unlinkUnreachableTerminal({
+      filePath:dataServerConfigPath,
+      currentConfig:dataServerConfig,
+      credentialStore:terminalCredentialStore,
+      fetchImpl:(url,options)=>fetchWithTimeout(url,options,5000)
+    });
+    dataServerConfig=loadDataServerConfig(dataServerConfigPath);
+    return { ...result, restartRequired:true };
   });
   ipcMain.handle('artisys:data-server:test', async (_event, input = {}) => testDataServerTarget({
     input,
