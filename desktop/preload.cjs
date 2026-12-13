@@ -35,6 +35,10 @@ contextBridge.exposeInMainWorld('artisysDesktop', {
     restart: () => ipcRenderer.invoke('artisys:data-server:restart'),
     unlinkUnreachable: () => ipcRenderer.invoke('artisys:data-server:unlink-unreachable')
   },
+  backup: {
+    exportPortable: (sessionToken='') => ipcRenderer.invoke('artisys:backup:export-portable',{sessionToken}),
+    importPortable: () => ipcRenderer.invoke('artisys:backup:import-portable')
+  },
   installation: {
     acknowledge: () => ipcRenderer.invoke('artisys:installation:acknowledge'),
     newStore: (confirmation,sessionToken='') => ipcRenderer.invoke('artisys:installation:new-store',{confirmation,sessionToken})

@@ -28,6 +28,7 @@ const { createHardwareConfigStore } = require('./hardware-config-store.cjs');
 const { createReceiptActions, registerReceiptIpc } = require('./receipt-actions.cjs');
 const { loadDataServerConfig, saveDataServerConfig, saveDataServerIntent, isHostMode, isExternalMode, publicDataServerConfig } = require('./data-server-config.cjs');
 const { migrateLegacyDataServerCredential, saveDataServerSelection, testDataServerTarget, pairDataServerTerminal, unlinkUnreachableTerminal } = require('./data-server-runtime.cjs');
+const { portableBackupFileName, exportPortableBackup, stagePortableRestore } = require('./portable-backup.cjs');
 const { createPaymentProviderStore, PAYGO_DOWNLOAD_URL } = require('./payment-provider-config.cjs');
 
 let mainWindow = null;
@@ -441,6 +442,23 @@ function registerIpc() {
     });
     acknowledgeInstallation({userData:app.getPath('userData'),version:productVersion});
     return { config:publicDataServerState(), restartRequired:true };
+  });
+  ipcMain.handle('artisys:backup:export-portable', async (_event,{sessionToken}={}) => {
+    if(!runtime?.backups||isExternalMode(dataServerConfig))throw new Error('Faça o backup no PC principal da loja, não em um terminal.');
+    await authorizeDeploymentChange(sessionToken);
+    const chosen=await dialog.showSaveDialog(mainWindow,{title:'Salvar backup da loja (escolha o pendrive)',defaultPath:portableBackupFileName(),filters:[{name:'Backup ArtiSys',extensions:['sqlite']}]});
+    if(chosen.canceled||!chosen.filePath)return {cancelled:true};
+    return exportPortableBackup({backups:runtime.backups,targetPath:chosen.filePath});
+  });
+  ipcMain.handle('artisys:backup:import-portable', async () => {
+    // Só numa instalação nova: nunca sobrescreve uma loja que já está em uso aqui.
+    if(dataServerConfig?.selected||!runtime||Number(runtime.catalog?.countUsers?.()||0)>0)throw new Error('A restauração pelo pendrive só pode ser feita em um computador recém-instalado. Use Administração > Backup.');
+    const chosen=await dialog.showOpenDialog(mainWindow,{title:'Escolha o backup salvo no pendrive',properties:['openFile'],filters:[{name:'Backup ArtiSys',extensions:['sqlite']}]});
+    if(chosen.canceled||!chosen.filePaths?.[0])return {cancelled:true};
+    const result=stagePortableRestore({sourcePath:chosen.filePaths[0],backupDir:runtime.backupDir||path.join(app.getPath('userData'),'backups')});
+    dataServerConfig=saveDataServerConfig(dataServerConfigPath,{mode:'local',host:'127.0.0.1',port:Number(dataServerConfig?.port||4174),terminalId:dataServerConfig?.terminalId||'PDV-01'});
+    acknowledgeInstallation({userData:app.getPath('userData'),version:productVersion});
+    return {...result,restartRequired:true};
   });
   ipcMain.handle('artisys:data-server:unlink-unreachable', async () => {
     const result=await unlinkUnreachableTerminal({
