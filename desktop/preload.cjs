@@ -32,7 +32,12 @@ contextBridge.exposeInMainWorld('artisysDesktop', {
     pair: (input) => ipcRenderer.invoke('artisys:data-server:pair', input),
     save: (input, sessionToken = '') => ipcRenderer.invoke('artisys:data-server:save', { input, sessionToken }),
     test: (input) => ipcRenderer.invoke('artisys:data-server:test', dataServerTestInput(input)),
-    restart: () => ipcRenderer.invoke('artisys:data-server:restart')
+    restart: () => ipcRenderer.invoke('artisys:data-server:restart'),
+    unlinkUnreachable: () => ipcRenderer.invoke('artisys:data-server:unlink-unreachable')
+  },
+  backup: {
+    exportPortable: (sessionToken='') => ipcRenderer.invoke('artisys:backup:export-portable',{sessionToken}),
+    importPortable: () => ipcRenderer.invoke('artisys:backup:import-portable')
   },
   installation: {
     acknowledge: () => ipcRenderer.invoke('artisys:installation:acknowledge'),
