@@ -717,3 +717,47 @@ test('POSPDV: resolve official latest release redirect when GitHub API is unavai
   e.POSPDV_RELEASE_FETCH=async(url)=>url.startsWith('https://api.github.com/')?new Response(null,{status:429}):new Response(null,{status:302,headers:{location:'https://example.com/releases/tag/v0.2.0'}});
   assert.equal((await handleRequest(request('/download/pospdv'),e)).status,503);
 });
+
+test('MARKETPDV has independent signed activation, delivery and single-use email recovery',async()=>{
+  const {handleRequest}=await loadWorker();const e=env();
+  const keys=await crypto.subtle.generateKey({name:'ECDSA',namedCurve:'P-256'},true,['sign','verify']);
+  e.NEXUS_LICENSE_SIGNING_JWK=await crypto.subtle.exportKey('jwk',keys.privateKey);
+  const installer='https://github.com/nutricionistaalmeidavh-spec/marketpdv/releases/download/v0.2.0/MarketPDV-Setup-0.2.0.exe';
+  e.MARKETPDV_RELEASE_FETCH=async()=>Response.json({tag_name:'v0.2.0',draft:false,prerelease:false,assets:[{name:'MarketPDV-Setup-0.2.0.exe',browser_download_url:installer}]});
+  let welcome,recovery;
+  e.MAIL_RELAY_FETCH=async(url,options)=>{
+    const payload=JSON.parse(options.body);
+    if(url.endsWith('/welcome-marketpdv')){
+      welcome=payload;
+      const check=await handleRequest(request('/v1/license-welcome/relay-authorize',{method:'POST',body:options.body}),e);
+      assert.deepEqual(await check.json(),{authorized:true,product:'MARKETPDV'});
+    }else{
+      recovery=payload;
+      const check=await handleRequest(request('/v1/password-recovery/relay-authorize',{method:'POST',body:options.body}),e);
+      assert.deepEqual(await check.json(),{authorized:true,product:'MARKETPDV'});
+    }
+    return Response.json({accepted:true},{status:202});
+  };
+  const {cookie}=await login(handleRequest,e),email='marketpdv@example.com',installationId='marketpdv-installation-001';
+  const issue=await handleRequest(request('/v1/admin/licenses',{method:'POST',headers:cookieHeaders(cookie),body:JSON.stringify({email,product:'MARKETPDV'})}),e);
+  assert.equal(issue.status,201);
+  const license=await issue.json();assert.equal(license.delivery.status,'sent');assert.equal(welcome.code,license.code);
+  const activate=()=>handleRequest(request('/v1/activation/verify',{method:'POST',body:JSON.stringify({email,installationId,product:'MARKETPDV',code:license.code})}),e);
+  const wrong=await handleRequest(request('/v1/activation/verify',{method:'POST',body:JSON.stringify({email,installationId,product:'POSPDV',code:license.code})}),e);
+  assert.equal(wrong.status,400);
+  const concurrent=await Promise.all([activate(),activate()]);
+  assert.equal(concurrent.filter(x=>x.status===200).length,1);
+  assert.equal(concurrent.filter(x=>x.status===400).length,1);
+  const result=await concurrent.find(x=>x.status===200).json();assert.equal(result.entitlement.payload.product,'MARKETPDV');
+  const download=await handleRequest(request('/download/marketpdv'),e);
+  assert.equal(download.status,302);
+  assert.equal(download.headers.get('location'),installer);
+  const status=await handleRequest(request('/v1/license/status?product=MARKETPDV&installationId='+installationId),e);
+  assert.equal((await status.json()).active,true);
+  assert.equal(await crypto.subtle.verify({name:'ECDSA',hash:'SHA-256'},keys.publicKey,
+    Buffer.from(result.entitlement.signature,'base64url'),Buffer.from(JSON.stringify(result.entitlement.payload))),true);
+  const recover=await handleRequest(request('/v1/password-recovery/request',{method:'POST',body:JSON.stringify({email,installationId,product:'MARKETPDV'})}),e);
+  assert.equal(recover.status,202);assert.ok(recovery);
+  const verify=()=>handleRequest(request('/v1/password-recovery/verify',{method:'POST',body:JSON.stringify({email,installationId,product:'MARKETPDV',code:recovery.code})}),e);
+  assert.equal((await verify()).status,200);assert.equal((await verify()).status,400);
+});

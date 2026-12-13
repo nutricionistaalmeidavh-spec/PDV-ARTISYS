@@ -13,13 +13,14 @@ const ADMIN_SESSION_COOKIE='__Host-artisys_admin_session';
 
 function json(payload,status=200){return new Response(JSON.stringify(payload),{status,headers:{'content-type':'application/json; charset=utf-8','cache-control':'no-store'}});}
 function normalizeEmail(value){const email=String(value||'').trim().toLowerCase();return /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)?email:null;}
-function normalizeProduct(value){const product=String(value||'PDV').trim().toUpperCase();return ['PDV','OFICINA','WPPPROSPECTOR','LOJA_ROUPAS','PDV_NEXUS_2','ALMOXARIFADO','PETSHOP','POSPDV'].includes(product)?product:null;}
+function normalizeProduct(value){const product=String(value||'PDV').trim().toUpperCase();return ['PDV','OFICINA','WPPPROSPECTOR','LOJA_ROUPAS','PDV_NEXUS_2','ALMOXARIFADO','PETSHOP','POSPDV','MARKETPDV'].includes(product)?product:null;}
 function normalizeInstallationId(value){const id=String(value||'').trim();return /^[A-Za-z0-9._:-]{8,128}$/.test(id)?id:null;}
 function newId(prefix){return `${prefix}-${crypto.randomUUID()}`;}
 function randomCode(){const bytes=new Uint32Array(1);crypto.getRandomValues(bytes);return String(bytes[0]%1000000).padStart(6,'0');}
 async function digestToken({pepper,email,code}){const data=new TextEncoder().encode(`${pepper}:${email}:${code}`);const hash=await crypto.subtle.digest('SHA-256',data);return Array.from(new Uint8Array(hash),byte=>byte.toString(16).padStart(2,'0')).join('');}
 const MAIL_RELAY_URL='https://oficina-mail.artisys.dev/send';
 const WELCOME_RELAY_URL='https://oficina-mail.artisys.dev/welcome';
+const WELCOME_MARKETPDV_RELAY_URL='https://oficina-mail.artisys.dev/welcome-marketpdv';
 const WELCOME_POSPDV_RELAY_URL='https://oficina-mail.artisys.dev/welcome-pospdv';
 const WELCOME_PETSHOP_RELAY_URL='https://oficina-mail.artisys.dev/welcome-petshop';
 const WELCOME_ALMOX_RELAY_URL='https://oficina-mail.artisys.dev/welcome-almoxarifado';
@@ -34,9 +35,9 @@ async function signWelcome(pepper,{email,licenseId,code,codeExpiresAt,issuedAt,p
   const enc=new TextEncoder();
   // Preserva o ticket assinado das mensagens Loja Roupas que já foram emitidas.
   const almox=product==='ALMOXARIFADO',petshop=product==='PETSHOP',pospdv=product==='POSPDV';
-  const key=await crypto.subtle.importKey('raw',enc.encode((pospdv?'pospdv-welcome-v1:':petshop?'petshop-welcome-v1:':almox?'almoxarifado-welcome-v1:':'loja-roupas-welcome-v1:')+pepper),
+  const key=await crypto.subtle.importKey('raw',enc.encode((product==='MARKETPDV'?'marketpdv-welcome-v1:':pospdv?'pospdv-welcome-v1:':petshop?'petshop-welcome-v1:':almox?'almoxarifado-welcome-v1:':'loja-roupas-welcome-v1:')+pepper),
     {name:'HMAC',hash:'SHA-256'},false,['sign']);
-  const signedFields=almox||petshop||pospdv?[email,licenseId,code,codeExpiresAt,issuedAt,product]:
+  const signedFields=almox||petshop||pospdv||product==='MARKETPDV'?[email,licenseId,code,codeExpiresAt,issuedAt,product]:
     [email,licenseId,code,codeExpiresAt,issuedAt];
   const sig=await crypto.subtle.sign('HMAC',key,enc.encode(JSON.stringify(signedFields)));
   return Array.from(new Uint8Array(sig),x=>x.toString(16).padStart(2,'0')).join('');
@@ -190,7 +191,7 @@ class D1AccountStore{
     return {accountId:license.accountId,licenseId,email:license.email,product:license.product};
   }
   async listLicenses(){const rows=(await this.db.prepare(`SELECT l.id,a.email_normalized AS email,l.product,l.status,l.created_at,l.expires_at,l.max_devices,l.metadata_json,
-    (SELECT status FROM email_delivery_log e WHERE e.template IN ('petshop-welcome:'||l.id,'pospdv-welcome:'||l.id) ORDER BY e.created_at DESC,e.id DESC LIMIT 1) AS petshop_welcome_status,
+    (SELECT status FROM email_delivery_log e WHERE e.template IN ('petshop-welcome:'||l.id,'pospdv-welcome:'||l.id,'marketpdv-welcome:'||l.id) ORDER BY e.created_at DESC,e.id DESC LIMIT 1) AS petshop_welcome_status,
     (SELECT COUNT(*) FROM installations i WHERE i.license_id=l.id) AS device_count,
     (SELECT GROUP_CONCAT(installation_id,'|') FROM installations i WHERE i.license_id=l.id) AS device_ids,
     (SELECT installation_id FROM installations i WHERE i.license_id=l.id ORDER BY activated_at ASC LIMIT 1) AS installation_id
@@ -295,13 +296,13 @@ function recoveryPepper(env){return String(env.RECOVERY_PEPPER||env.ACTIVATION_P
 async function deliverCommercialWelcome({email,licenseId,code,codeExpiresAt,issuedAt,product},env){
   const pepper=String(env.ACTIVATION_PEPPER||'').trim();
   if(!pepper)return {status:'failed',reason:'activation_pepper_missing'};
-  if(!['ALMOXARIFADO','LOJA_ROUPAS','PETSHOP','POSPDV'].includes(product))
+  if(!['ALMOXARIFADO','LOJA_ROUPAS','PETSHOP','POSPDV','MARKETPDV'].includes(product))
     return {status:'failed',reason:'product_not_supported'};
   const payload={email,licenseId,code,codeExpiresAt,issuedAt,...(product!=='LOJA_ROUPAS'?{product}:{})};
   payload.signature=await signWelcome(pepper,{...payload,product});
   try{
     const sender=env.MAIL_RELAY_FETCH||fetch;
-    const response=await sender(product==='POSPDV'?WELCOME_POSPDV_RELAY_URL:product==='PETSHOP'?WELCOME_PETSHOP_RELAY_URL:product==='ALMOXARIFADO'?WELCOME_ALMOX_RELAY_URL:WELCOME_RELAY_URL,{
+    const response=await sender(product==='MARKETPDV'?WELCOME_MARKETPDV_RELAY_URL:product==='POSPDV'?WELCOME_POSPDV_RELAY_URL:product==='PETSHOP'?WELCOME_PETSHOP_RELAY_URL:product==='ALMOXARIFADO'?WELCOME_ALMOX_RELAY_URL:WELCOME_RELAY_URL,{
       method:'POST',redirect:'manual',
       headers:{'content-type':'application/json'},
       body:JSON.stringify(payload),
@@ -321,7 +322,7 @@ async function authorizeWelcomeRelay(request,env){
     code=String(body.code||''),codeExpiresAt=String(body.codeExpiresAt||''),
     issuedAt=String(body.issuedAt||''),signature=String(body.signature||'');
   const product=body.product==null?'LOJA_ROUPAS':String(body.product||'');
-  if(!['LOJA_ROUPAS','ALMOXARIFADO','PETSHOP','POSPDV'].includes(product))return json({authorized:false},403);
+  if(!['LOJA_ROUPAS','ALMOXARIFADO','PETSHOP','POSPDV','MARKETPDV'].includes(product))return json({authorized:false},403);
   const age=Date.now()-Date.parse(issuedAt);
   if(!email||!/^[A-Za-z0-9_-]{3,128}$/.test(licenseId)||!/^[0-9]{6}$/.test(code)||
     !/^[a-f0-9]{64}$/i.test(signature)||!Number.isFinite(age)||Math.abs(age)>65000||
@@ -366,15 +367,15 @@ async function verifyActivation(request,env){
     return json({error:'Codigo de ativacao invalido ou expirado.'},400);
   }
   const license=await store.findActiveLicense(email,product);if(!license||license.id!==token.licenseId)return json({error:'Licenca indisponivel para ativacao.'},409);
-  const entitlement=['PDV_NEXUS_2','PETSHOP','POSPDV'].includes(product)?await signNexusEntitlement(env,{licenseId:license.id,email,installationId,product,kind:'COMMERCIAL',issuedAt:now,expiresAt:license.expiresAt||null}):undefined;
+  const entitlement=['PDV_NEXUS_2','PETSHOP','POSPDV','MARKETPDV'].includes(product)?await signNexusEntitlement(env,{licenseId:license.id,email,installationId,product,kind:'COMMERCIAL',issuedAt:now,expiresAt:license.expiresAt||null}):undefined;
   const prior=await store.findInstallation(installationId);
   if(prior&&String(prior.product||'PDV')!==product)return json({error:'Instalacao ja vinculada a outro produto.'},409);
   const installation={installationId,accountId:token.accountId||license.accountId||null,licenseId:license.id,accountEmail:email,product,status:'ACTIVE',activatedAt:now};
-  if(['WPPPROSPECTOR','PETSHOP','POSPDV'].includes(product)){
+  if(['WPPPROSPECTOR','PETSHOP','POSPDV','MARKETPDV'].includes(product)){
     if(!await store.registerCRMInstallation(installation,product==='WPPPROSPECTOR'?Number(license.maxDevices||3):1))return json({error:'Limite de computadores desta licenca atingido. Desative um dispositivo na Central antes de ativar outro.'},409);
   }else await store.saveInstallation(installation);
   const consumed=await store.consumeActivationToken(token.id,now);
-  if(product==='POSPDV'&&consumed!==true)return json({error:'Codigo ja utilizado ou expirado.'},400);
+  if(['POSPDV','MARKETPDV'].includes(product)&&consumed!==true)return json({error:'Codigo ja utilizado ou expirado.'},400);
   return json({licenseId:license.id,accountEmail:email,product,expiresAt:license.expiresAt||null,activatedAt:now,...(entitlement?{entitlement}:{})});
 }
 
@@ -384,9 +385,9 @@ async function requestPasswordRecovery(request,env){
   if(!email||!installationId)return json({accepted:true},202);
   const store=await readyStore(env);
   const record=await store.findInstallation(installationId),now=new Date().toISOString();
-  if(!activeInstallation(record,now)||normalizeEmail(record.accountEmail)!==email||(body.product==='POSPDV'&&record.product!=='POSPDV'))
+  if(!activeInstallation(record,now)||normalizeEmail(record.accountEmail)!==email||((['POSPDV','MARKETPDV'].includes(body.product)||record.product==='MARKETPDV')&&record.product!==body.product))
     return json({accepted:true},202);
-  if(!['OFICINA','POSPDV'].includes(record.product))
+  if(!['OFICINA','POSPDV','MARKETPDV'].includes(record.product))
     return json({accepted:true,message:'Solicite o codigo de recuperacao ao administrador ArtiSys.'},202);
   const previous=typeof store.findLatestRecoveryToken==='function'
     ?await store.findLatestRecoveryToken({email,now}):null;
@@ -426,14 +427,14 @@ async function authorizeMailRelay(request,env){
   if(!(await secureEqual(expected,signature)))return json({authorized:false},403);
   const store=await readyStore(env),now=new Date().toISOString();
   const installation=await store.findInstallation(installationId);
-  if(!activeInstallation(installation,now)||!['OFICINA','POSPDV'].includes(installation.product)||
+  if(!activeInstallation(installation,now)||!['OFICINA','POSPDV','MARKETPDV'].includes(installation.product)||
      normalizeEmail(installation.accountEmail)!==email)return json({authorized:false},403);
   const digest=await digestToken({pepper,email,code});
   const token=await store.findRecoveryToken({email,installationId,digest,now});
   if(!token||token.createdAt!==issuedAt)return json({authorized:false},403);
   if(!await store.authorizeRecoveryRelay({tokenId:token.id,at:now}))
     return json({authorized:false},403);
-  return json(installation.product==='POSPDV'?{authorized:true,product:'POSPDV'}:{authorized:true});
+  return json(['POSPDV','MARKETPDV'].includes(installation.product)?{authorized:true,product:installation.product}:{authorized:true});
 }
 
 async function verifyPasswordRecovery(request,env){
@@ -450,7 +451,7 @@ async function verifyPasswordRecovery(request,env){
     return json({error:'Codigo de recuperacao invalido ou expirado.'},400);
   }
   const installation=await store.findInstallation(installationId);
-  if((body.product==='POSPDV'||installation?.product==='POSPDV')&&(!activeInstallation(installation,now)||installation.product!=='POSPDV'||body.product!=='POSPDV'||normalizeEmail(installation.accountEmail)!==email))return json({error:'Instalacao invalida.'},403);
+  if((['POSPDV','MARKETPDV'].includes(body.product)||['POSPDV','MARKETPDV'].includes(installation?.product))&&(!activeInstallation(installation,now)||installation.product!==body.product||normalizeEmail(installation.accountEmail)!==email))return json({error:'Instalacao invalida.'},403);
   const consumed=await store.consumeRecoveryToken(token.id,now);
   if(consumed===false)return json({error:'Codigo ja utilizado ou expirado.'},400);
   return json({verified:true,accountEmail:email,installationId});
@@ -570,7 +571,7 @@ th{font-size:12px;text-transform:uppercase;letter-spacing:.04em;color:#71717a}.m
 </head>
 <body>
 <div class="wrap">
-  <div class="top"><div><h1>Central de Licenças ArtiSys</h1><p class="sub">Libere o acesso do cliente. Para POSPDV, PetShop, Loja Roupas e Almoxarifado, a Central envia o código e os links por e-mail automaticamente.</p></div><button type="button" class="secondary" onclick="logout()">Sair</button></div>
+  <div class="top"><div><h1>Central de Licenças ArtiSys</h1><p class="sub">Libere o acesso do cliente. Para MarketPDV, POSPDV, PetShop, Loja Roupas e Almoxarifado, a Central envia o código e os links por e-mail automaticamente.</p></div><button type="button" class="secondary" onclick="logout()">Sair</button></div>
 
   ${passkeys?passkeyAdminMarkup:''}
   <div class="card"><h2>ArtiSys Financeiro</h2><p class="hint">Vincule o e-mail de recuperação de licenças locais já emitidas.</p><a href="/admin/financeiro-recovery">Vincular e-mail de recuperação</a></div>
@@ -582,7 +583,7 @@ th{font-size:12px;text-transform:uppercase;letter-spacing:.04em;color:#71717a}.m
   <div class="card">
     <h2>Liberar novo acesso</h2>
     <div class="row">
-      <div class="field"><label for="product">Produto</label><select id="product"><option value="PDV">PDV ArtiSys</option><option value="OFICINA">ArtiSys Oficina</option><option value="ALMOXARIFADO">ArtiSys Almoxarifado</option><option value="PETSHOP">PetShop ArtiSys</option><option value="POSPDV">POSPDV ArtiSys</option><option value="WPPPROSPECTOR">ArtiSys CRM WhatsApp Prospector</option><option value="LOJA_ROUPAS">Loja Roupas</option><option value="PDV_NEXUS_2">PDV Nexus 2.0</option></select></div>
+      <div class="field"><label for="product">Produto</label><select id="product"><option value="PDV">PDV ArtiSys</option><option value="OFICINA">ArtiSys Oficina</option><option value="ALMOXARIFADO">ArtiSys Almoxarifado</option><option value="PETSHOP">PetShop ArtiSys</option><option value="MARKETPDV">MarketPDV</option><option value="POSPDV">POSPDV ArtiSys</option><option value="WPPPROSPECTOR">ArtiSys CRM WhatsApp Prospector</option><option value="LOJA_ROUPAS">Loja Roupas</option><option value="PDV_NEXUS_2">PDV Nexus 2.0</option></select></div>
       <div class="field"><label for="email">E-mail do cliente</label><input id="email" type="email" autocomplete="email" placeholder="cliente@empresa.com"></div>
       <div class="field"><label for="expires">Validade da licença <span class="hint">(vazio = vitalícia)</span></label><input id="expires" type="date"></div>
        <div class="field" id="crm-device-field" hidden><label for="maxDevices">Computadores por loja (CRM)</label><input id="maxDevices" type="number" min="1" max="20" value="3"></div>
@@ -598,7 +599,7 @@ th{font-size:12px;text-transform:uppercase;letter-spacing:.04em;color:#71717a}.m
   </div>
 
   <div class="card">
-    <h2>Licenças</h2><div class="row"><label class="field">Filtrar por produto<select id="filter-product"><option value="all">Todos os produtos</option><option value="PDV_NEXUS_2">PDV Nexus 2.0</option><option value="PDV">PDV ArtiSys</option><option value="OFICINA">ArtiSys Oficina</option><option value="ALMOXARIFADO">ArtiSys Almoxarifado</option><option value="PETSHOP">PetShop ArtiSys</option><option value="POSPDV">POSPDV ArtiSys</option><option value="WPPPROSPECTOR">CRM Prospector</option><option value="LOJA_ROUPAS">Loja Roupas</option></select></label><label class="field">Modalidade<select id="filter-kind"><option value="all">Todas</option><option value="TRIAL">Avaliação</option><option value="COMMERCIAL">Comercial</option></select></label><label class="field">Origem<select id="filter-source"><option value="all">Todas</option><option value="AUTO_SIGNUP">Automática</option><option value="MANUAL">Manual</option><option value="ADMIN_CONVERSION">Conversão administrativa</option></select></label><label class="field">Buscar e-mail<input id="filter-email" type="search" placeholder="cliente@empresa.com" autocomplete="off" maxlength="254"></label></div><p class='hint'>Se o cliente formatou ou reinstalou o computador, use Reativar instalação na licença ativa. O novo código não cancela a licença; os dados locais exigem backup.</p>
+    <h2>Licenças</h2><div class="row"><label class="field">Filtrar por produto<select id="filter-product"><option value="all">Todos os produtos</option><option value="PDV_NEXUS_2">PDV Nexus 2.0</option><option value="PDV">PDV ArtiSys</option><option value="OFICINA">ArtiSys Oficina</option><option value="ALMOXARIFADO">ArtiSys Almoxarifado</option><option value="PETSHOP">PetShop ArtiSys</option><option value="MARKETPDV">MarketPDV</option><option value="POSPDV">POSPDV ArtiSys</option><option value="WPPPROSPECTOR">CRM Prospector</option><option value="LOJA_ROUPAS">Loja Roupas</option></select></label><label class="field">Modalidade<select id="filter-kind"><option value="all">Todas</option><option value="TRIAL">Avaliação</option><option value="COMMERCIAL">Comercial</option></select></label><label class="field">Origem<select id="filter-source"><option value="all">Todas</option><option value="AUTO_SIGNUP">Automática</option><option value="MANUAL">Manual</option><option value="ADMIN_CONVERSION">Conversão administrativa</option></select></label><label class="field">Buscar e-mail<input id="filter-email" type="search" placeholder="cliente@empresa.com" autocomplete="off" maxlength="254"></label></div><p class='hint'>Se o cliente formatou ou reinstalou o computador, use Reativar instalação na licença ativa. O novo código não cancela a licença; os dados locais exigem backup.</p>
     <div id="list" class="muted">Carregando...</div>
   </div>
   <dialog id="nexus-history-dialog" aria-labelledby="nexus-history-title">
@@ -669,7 +670,7 @@ async function load(){try{void loadNexusOverview();const j=await api('/v1/admin/
     button.addEventListener('click',()=>reactivate(license.id));actions.prepend(button);
     if(license.product==='PDV_NEXUS_2'&&license.kind==='TRIAL'){const convert=document.createElement('button');convert.type='button';convert.className='secondary';convert.textContent='Converter em comercial';convert.addEventListener('click',()=>convertTrial(license.id));actions.prepend(convert);}
     if(license.product==='WPPPROSPECTOR'){const limit=document.createElement('button');limit.type='button';limit.className='secondary';limit.textContent='Alterar limite';limit.addEventListener('click',()=>changeDeviceLimit(license.id,license.max_devices||3));actions.append(limit);}
-    if(['WPPPROSPECTOR','PETSHOP','POSPDV'].includes(license.product))for(const id of license.device_ids||[]){const remove=document.createElement('button');remove.type='button';remove.className='secondary';remove.textContent='Desativar PC: '+id.slice(0,12);remove.title=id;remove.addEventListener('click',()=>removeDevice(license.id,id));actions.append(remove);}
+    if(['WPPPROSPECTOR','PETSHOP','POSPDV','MARKETPDV'].includes(license.product))for(const id of license.device_ids||[]){const remove=document.createElement('button');remove.type='button';remove.className='secondary';remove.textContent='Desativar PC: '+id.slice(0,12);remove.title=id;remove.addEventListener('click',()=>removeDevice(license.id,id));actions.append(remove);}
   });
 }catch(e){alert(e.message)}}
 async function release(){try{const product=document.querySelector('#product').value,email=document.querySelector('#email').value,expiresAt=document.querySelector('#expires').value||null;const j=await api('/v1/admin/licenses',{method:'POST',body:JSON.stringify({email,product,expiresAt,...(product==='WPPPROSPECTOR'?{maxDevices:Number(document.querySelector('#maxDevices').value)}:{})})});document.querySelector('#released-code').textContent=j.code;document.querySelector('#released-expiry').textContent='Código válido até '+j.codeExpiresAt+(j.delivery?' · E-mail: '+(j.delivery.status==='sent'?'enviado':'falhou — envie o código manualmente ou reemita'):'');document.querySelector('#released').style.display='block';await load()}catch(e){alert(e.message)}}
@@ -746,14 +747,14 @@ async function adminRoute(request,env,url){
     const pepper=String(env.ACTIVATION_PEPPER||'').trim();if(!pepper)return json({error:'ACTIVATION_PEPPER ausente.'},503);
     let expiresAt=null;if(body.expiresAt){const d=new Date(body.expiresAt+'T23:59:59.999Z');if(Number.isNaN(d.getTime()))return json({error:'Validade invalida.'},400);expiresAt=d.toISOString();}
     if(product==='PETSHOP'&&(!await petshopRelease(env)||!petshopPublicKey(env)))return json({error:'Distribuição comercial ou chave de assinatura PetShop ainda indisponível.'},503);
-    if(product==='POSPDV'&&(!await pospdvRelease(env)||!petshopPublicKey(env)))return json({error:'Instalador ou assinatura POSPDV indisponível.'},503);
+    if(['POSPDV','MARKETPDV'].includes(product)&&(!await pospdvRelease(env,product)||!petshopPublicKey(env)))return json({error:'Instalador ou assinatura indisponível.'},503);
     const code=randomCode(),createdAt=new Date().toISOString(),codeExpiresAt=new Date(Date.parse(createdAt)+ACTIVATION_TOKEN_TTL_MS).toISOString(),codeDigest=await digestToken({pepper,email,code});
     const provisioned=await store.provisionLicense({email,product,expiresAt,maxDevices,codeDigest,codeExpiresAt,createdAt});
     if(product==='PDV_NEXUS_2')await logNexusLicenseEvent(env,provisioned.licenseId,'COMMERCIAL_ISSUED','admin',{expiresAt});
-     const delivery=['LOJA_ROUPAS','ALMOXARIFADO','PETSHOP','POSPDV'].includes(product)
+     const delivery=['LOJA_ROUPAS','ALMOXARIFADO','PETSHOP','POSPDV','MARKETPDV'].includes(product)
        ?await deliverCommercialWelcome({email,licenseId:provisioned.licenseId,code,codeExpiresAt,issuedAt:createdAt,product},env)
        :undefined;
-     if(product==='POSPDV')await registrarPospdvEmail(store,provisioned.licenseId,email,provisioned.accountId,delivery,createdAt);
+     if(['POSPDV','MARKETPDV'].includes(product))await registrarPospdvEmail(store,product,provisioned.licenseId,email,provisioned.accountId,delivery,createdAt);
      if(product==='PETSHOP')await registrarPetshopEmail(store,provisioned.licenseId,email,provisioned.accountId,delivery,createdAt);
      return json({...provisioned,email,product,code,codeExpiresAt,expiresAt,maxDevices,...(delivery?{delivery}:{})},201);
   }
@@ -766,15 +767,15 @@ async function adminRoute(request,env,url){
     if(!license||license.status!=='ACTIVE'||(license.expiresAt&&license.expiresAt<=now))return json({error:'Licenca ativa nao encontrada para reativacao.'},409);
     const pepper=String(env.ACTIVATION_PEPPER||'').trim();if(!pepper)return json({error:'ACTIVATION_PEPPER ausente.'},503);
     if(license.product==='PETSHOP'&&(!await petshopRelease(env)||!petshopPublicKey(env)))return json({error:'Distribuição comercial ou chave de assinatura PetShop ainda indisponível.'},503);
-    if(license.product==='POSPDV'&&(!await pospdvRelease(env)||!petshopPublicKey(env)))return json({error:'Instalador ou assinatura POSPDV indisponível.'},503);
+    if(['POSPDV','MARKETPDV'].includes(license.product)&&(!await pospdvRelease(env,license.product)||!petshopPublicKey(env)))return json({error:'Instalador ou assinatura indisponível.'},503);
     const code=randomCode(),codeExpiresAt=new Date(Date.parse(now)+ACTIVATION_TOKEN_TTL_MS).toISOString();
     const rotated=await store.rotateActivationTokenForLicense({licenseId:id,codeDigest:await digestToken({pepper,email:license.email,code}),codeExpiresAt,createdAt:now});
     if(rotated&&license.product==='PDV_NEXUS_2')await logNexusLicenseEvent(env,id,'ACTIVATION_CODE_REISSUED','admin',{codeExpiresAt});
     if(!rotated)return json({error:'Licenca ativa nao encontrada para reativacao.'},409);
-    const delivery=['LOJA_ROUPAS','ALMOXARIFADO','PETSHOP','POSPDV'].includes(license.product)
+    const delivery=['LOJA_ROUPAS','ALMOXARIFADO','PETSHOP','POSPDV','MARKETPDV'].includes(license.product)
        ?await deliverCommercialWelcome({email:license.email,licenseId:id,code,codeExpiresAt,issuedAt:now,product:license.product},env)
        :undefined;
-     if(license.product==='POSPDV')await registrarPospdvEmail(store,id,license.email,license.accountId,delivery,now);
+     if(['POSPDV','MARKETPDV'].includes(license.product))await registrarPospdvEmail(store,license.product,id,license.email,license.accountId,delivery,now);
      if(license.product==='PETSHOP')await registrarPetshopEmail(store,id,license.email,license.accountId,delivery,now);
      return json({...rotated,code,codeExpiresAt,...(delivery?{delivery}:{})},201);
   }
@@ -782,7 +783,7 @@ async function adminRoute(request,env,url){
     const parts=url.pathname.split('/'),id=decodeURIComponent(parts[4]),installationId=normalizeInstallationId(decodeURIComponent(parts[6]));
     if(!id||id.length>128||!installationId)return json({error:'Licenca ou instalacao invalida.'},400);
     const license=await store.findLicenseById(id);
-    if(!license||!['WPPPROSPECTOR','PETSHOP','POSPDV'].includes(license.product))return json({error:'Licenca nao encontrada.'},404);
+    if(!license||!['WPPPROSPECTOR','PETSHOP','POSPDV','MARKETPDV'].includes(license.product))return json({error:'Licenca nao encontrada.'},404);
     const removed=await store.removeInstallation(id,installationId);
     return removed?json({removed:true,id,installationId}):json({error:'Dispositivo nao encontrado na licenca.'},404);
   }
@@ -927,16 +928,18 @@ async function registrarPetshopEmail(store,licenseId,email,accountId,delivery,cr
   if(typeof store.logEmail==='function')try{await store.logEmail({id:newId('mail'),accountId,email,template:'petshop-welcome:'+licenseId,status:delivery?.status||'failed',error:delivery?.reason,createdAt})}catch{ /* Resultado do envio continua visível no painel. */ }
 }
 
-async function pospdvRelease(env){
-  const sender=env.POSPDV_RELEASE_FETCH||fetch;
-  const prefix='https://github.com/nutricionistaalmeidavh-spec/POSPDV/releases/';
+async function pospdvRelease(env,product='POSPDV'){
+  const market=product==='MARKETPDV';
+  const repo=market?'marketpdv':'POSPDV';
+  const sender=(market?env.MARKETPDV_RELEASE_FETCH:env.POSPDV_RELEASE_FETCH)||fetch;
+  const prefix='https://github.com/nutricionistaalmeidavh-spec/'+repo+'/releases/';
   const options=()=>({headers:{accept:'application/vnd.github+json','user-agent':'ArtiSys-License-Center'},redirect:'manual',signal:AbortSignal.timeout(6500)});
   const installer=tag=>{
     const match=/^v(\d+\.\d+\.\d+)$/.exec(tag||'');
-    return match?prefix+'download/'+tag+'/POSPDV-Setup-'+match[1]+'.exe':null;
+    return match?prefix+'download/'+tag+'/'+(market?'MarketPDV':'POSPDV')+'-Setup-'+match[1]+'.exe':null;
   };
   try{
-    const response=await sender('https://api.github.com/repos/nutricionistaalmeidavh-spec/POSPDV/releases/latest',{...options(),cf:{cacheTtl:60,cacheEverything:true}});
+    const response=await sender('https://api.github.com/repos/nutricionistaalmeidavh-spec/'+repo+'/releases/latest',{...options(),cf:{cacheTtl:60,cacheEverything:true}});
     if(response.ok){
       const release=await response.json(),expected=installer(release.tag_name);
       if(expected&&!release.draft&&!release.prerelease&&release.assets?.some(a=>a.name===expected.split('/').pop()&&a.browser_download_url===expected))return expected;
@@ -958,8 +961,8 @@ async function pospdvRelease(env){
     return location.protocol==='https:'&&['release-assets.githubusercontent.com','objects.githubusercontent.com','github-releases.githubusercontent.com'].includes(location.hostname)?expected:null;
   }catch{return null}
 }
-async function registrarPospdvEmail(store,licenseId,email,accountId,delivery,createdAt){
-  if(typeof store.logEmail==='function')try{await store.logEmail({id:newId('mail'),accountId,email,template:'pospdv-welcome:'+licenseId,status:delivery?.status||'failed',error:delivery?.reason,createdAt})}catch{}
+async function registrarPospdvEmail(store,product,licenseId,email,accountId,delivery,createdAt){
+  if(typeof store.logEmail==='function')try{await store.logEmail({id:newId('mail'),accountId,email,template:product.toLowerCase()+'-welcome:'+licenseId,status:delivery?.status||'failed',error:delivery?.reason,createdAt})}catch{}
 }
 export async function handleRequest(request,env={}){
   const url=new URL(request.url);try{
@@ -970,9 +973,9 @@ export async function handleRequest(request,env={}){
     if((request.method==='GET'||request.method==='HEAD')&&url.pathname==='/manual/almoxarifado.pdf')return await almoxarifadoPublishedAsset(env,{manual:true});
     if((request.method==='GET'||request.method==='HEAD')&&url.pathname==='/download/loja-roupas')return await lojaRoupasPublishedAsset(env,'installer');
     if((request.method==='GET'||request.method==='HEAD')&&url.pathname==='/manual/loja-roupas.pdf')return await lojaRoupasPublishedAsset(env,'manual');
-    if((request.method==='GET'||request.method==='HEAD')&&url.pathname==='/download/pospdv'){
-      const asset=await pospdvRelease(env);
-      return asset?new Response(null,{status:302,headers:{location:asset,'cache-control':'public, max-age=60','x-content-type-options':'nosniff'}}):json({error:'Instalador POSPDV indisponível.'},503);
+    if((request.method==='GET'||request.method==='HEAD')&&['/download/pospdv','/download/marketpdv'].includes(url.pathname)){
+      const asset=await pospdvRelease(env,url.pathname.endsWith('marketpdv')?'MARKETPDV':'POSPDV');
+      return asset?new Response(null,{status:302,headers:{location:asset,'cache-control':'public, max-age=60','x-content-type-options':'nosniff'}}):json({error:'Instalador indisponível.'},503);
     }
     if((request.method==='GET'||request.method==='HEAD')&&url.pathname==='/download/petshop')return await petshopPublishedAsset(env,'installer');
     if((request.method==='GET'||request.method==='HEAD')&&url.pathname==='/manual/petshop.pdf')return await petshopPublishedAsset(env,'manual');
