@@ -3,6 +3,7 @@
 const {
   normalize,
   saveDataServerConfig,
+  resetDataServerConfig,
   isExternalMode
 }=require('./data-server-config.cjs');
 
@@ -186,4 +187,19 @@ async function pairDataServerTerminal({
   }finally{if(timer)clearTimeout(timer);}
 }
 
-module.exports={BUSINESS_DATA_TABLES,localBusinessDataSummary,migrateLegacyDataServerCredential,saveDataServerSelection,testDataServerTarget,pairDataServerTerminal};
+async function unlinkUnreachableTerminal({filePath,currentConfig={},credentialStore,fetchImpl,timeoutMs=5000}={}){
+  if(!isExternalMode(currentConfig))throw new Error('Este computador não está ligado a um PC principal.');
+  const serverUrl=String(currentConfig.serverUrl||'').replace(/\/+$/,'');
+  let reachable=false;
+  if(serverUrl&&typeof fetchImpl==='function'){
+    try{const response=await fetchImpl(`${serverUrl}/api/v1/health`,{headers:{accept:'application/json'},timeoutMs});reachable=Boolean(response?.ok);}
+    catch{reachable=false;}
+  }
+  // Com o PC principal respondendo, trocar a implantação continua exigindo login de administrador.
+  if(reachable)throw new Error('O PC principal está respondendo. Feche e abra o ArtiSys novamente para entrar.');
+  credentialStore?.remove?.();
+  const config=resetDataServerConfig(filePath);
+  return{unlinked:true,previousServerUrl:serverUrl,config};
+}
+
+module.exports={unlinkUnreachableTerminal,BUSINESS_DATA_TABLES,localBusinessDataSummary,migrateLegacyDataServerCredential,saveDataServerSelection,testDataServerTarget,pairDataServerTerminal};
