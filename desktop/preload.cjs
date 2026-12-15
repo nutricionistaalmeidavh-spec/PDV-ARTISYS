@@ -33,7 +33,8 @@ contextBridge.exposeInMainWorld('artisysDesktop', {
     save: (input, sessionToken = '') => ipcRenderer.invoke('artisys:data-server:save', { input, sessionToken }),
     test: (input) => ipcRenderer.invoke('artisys:data-server:test', dataServerTestInput(input)),
     restart: () => ipcRenderer.invoke('artisys:data-server:restart'),
-    unlinkUnreachable: () => ipcRenderer.invoke('artisys:data-server:unlink-unreachable')
+    unlinkUnreachable: () => ipcRenderer.invoke('artisys:data-server:unlink-unreachable'),
+    convertToTerminal: (sessionToken='') => ipcRenderer.invoke('artisys:data-server:convert-to-terminal',{sessionToken})
   },
   backup: {
     exportPortable: (sessionToken='') => ipcRenderer.invoke('artisys:backup:export-portable',{sessionToken}),

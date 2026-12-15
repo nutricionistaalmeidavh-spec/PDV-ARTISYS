@@ -26,8 +26,9 @@ const { createHardwareController, registerHardwareIpc } = require('./hardware-br
 const { createPdvHardwareRuntime } = require('./hardware-runtime.cjs');
 const { createHardwareConfigStore } = require('./hardware-config-store.cjs');
 const { createReceiptActions, registerReceiptIpc } = require('./receipt-actions.cjs');
-const { loadDataServerConfig, saveDataServerConfig, saveDataServerIntent, isHostMode, isExternalMode, publicDataServerConfig } = require('./data-server-config.cjs');
+const { loadDataServerConfig, saveDataServerConfig, saveDataServerIntent, resetDataServerConfig, isHostMode, isExternalMode, publicDataServerConfig } = require('./data-server-config.cjs');
 const { migrateLegacyDataServerCredential, saveDataServerSelection, testDataServerTarget, pairDataServerTerminal, unlinkUnreachableTerminal } = require('./data-server-runtime.cjs');
+const { requestTerminalConversion, applyPendingTerminalConversion } = require('./terminal-conversion.cjs');
 const { portableBackupFileName, exportPortableBackup, stagePortableRestore } = require('./portable-backup.cjs');
 const { createPaymentProviderStore, PAYGO_DOWNLOAD_URL } = require('./payment-provider-config.cjs');
 
@@ -113,6 +114,7 @@ async function authorizeDeploymentChange(sessionToken) {
 async function startEmbeddedServer() {
   const dbPath = path.join(app.getPath('userData'), 'pdv-artisys.sqlite');
   const backupDir = path.join(app.getPath('userData'), 'backups');
+  applyPendingTerminalConversion({ userData: app.getPath('userData'), dbPath });
   applyPendingRestore({ dbPath, backupDir });
   installationWasExisting = existsSync(dbPath);
   const installationId=createHash('sha256').update(path.resolve(dbPath)).digest('hex').slice(0,32);
@@ -459,6 +461,16 @@ function registerIpc() {
     dataServerConfig=saveDataServerConfig(dataServerConfigPath,{mode:'local',host:'127.0.0.1',port:Number(dataServerConfig?.port||4174),terminalId:dataServerConfig?.terminalId||'PDV-01'});
     acknowledgeInstallation({userData:app.getPath('userData'),version:productVersion});
     return {...result,restartRequired:true};
+  });
+  ipcMain.handle('artisys:data-server:convert-to-terminal', async (_event,{sessionToken}={}) => {
+    if(!runtime||isExternalMode(dataServerConfig))throw new Error('Este computador já é um terminal.');
+    await authorizeDeploymentChange(sessionToken);
+    // Backup de segurança antes de tirar o banco de uso; o arquivo original também é guardado.
+    const backup=runtime.backups?.createBackup?.('antes-de-virar-terminal')||null;
+    requestTerminalConversion({userData:app.getPath('userData')});
+    terminalCredentialStore?.remove?.();
+    dataServerConfig=resetDataServerConfig(dataServerConfigPath);
+    return {pending:true,backupId:backup?.id||null,restartRequired:true};
   });
   ipcMain.handle('artisys:data-server:unlink-unreachable', async () => {
     const result=await unlinkUnreachableTerminal({

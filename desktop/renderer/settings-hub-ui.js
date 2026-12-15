@@ -52,6 +52,19 @@
     const canManage=Boolean(window.PdvAccessPolicy?.hasCapability(window.PdvCurrentAccess,'deployment.manage'));
     const card=document.createElement('section');card.id='settings-data-server';card.className='ops-card';
     card.innerHTML=`<div class="ops-card-head"><div><h2>Dados e servidor</h2><p class="ops-muted">Veja onde os dados ficam e qual papel este computador exerce na instalação.</p></div></div><div class="settings-mode-summary" role="status" aria-live="polite"></div><form id="settings-data-server-form" class="field-grid"><div class="field wide"><label for="settings-server-mode">Este computador será</label><select id="settings-server-mode" name="mode" ${canManage?'':'disabled'}><option value="local">Apenas meu caixa · dados neste computador</option><option value="lan-host">PC principal · atende aparelhos da rede local</option><option value="lan-client" disabled>Terminal cliente · conecta a um PC principal</option><option value="own-server" disabled>Terminal conectado a servidor próprio</option></select></div><div class="field" data-server-option="port"><label for="settings-server-port">Porta da rede local</label><input id="settings-server-port" name="port" type="number" min="1" max="65535" value="4174" ${canManage?'':'disabled'}></div><div class="field wide" data-server-option="serverUrl"><label for="settings-server-url">Endereço do servidor</label><input id="settings-server-url" name="serverUrl" placeholder="http://192.168.0.10:4174 ou https://servidor.exemplo" disabled></div><div class="modal-actions wide"><button type="button" class="secondary-button" data-test>Testar conexão</button><button type="submit" class="primary-button" disabled>Salvar escolha e reiniciar</button></div><p class="ops-muted wide">${canManage?'A troca para servidor externo não migra dados locais automaticamente. A aplicação informa e bloqueia a mudança se houver dados sem migração. Para conectar um computador novo ao PC principal, use o código temporário de pareamento no primeiro acesso.':'Somente administradores autorizados podem alterar o papel deste computador ou a origem dos dados.'}</p></form>`;
+    if(canManage){
+      const convert=document.createElement('div');convert.className='ops-detail-row';convert.dataset.convertTerminal='';
+      convert.innerHTML='<div class="ops-detail-copy"><strong>Transformar este computador em terminal</strong><small>Use quando outro computador passou a ser o PC principal. Os dados deste computador ficam guardados em um arquivo de reserva e ele reinicia pronto para receber o código de pareamento.</small></div><button type="button" class="ops-secondary" data-convert-terminal-button>Transformar em terminal</button>';
+      card.appendChild(convert);
+      const button=convert.querySelector('button');
+      button.addEventListener('click',async()=>{
+        if(button.dataset.confirming!=='1'){button.dataset.confirming='1';button.textContent='Confirmar: virar terminal';window.ToastUI?.show?.('Clique de novo para confirmar. Este computador deixará de ser o principal.','info');return;}
+        button.disabled=true;
+        try{await window.artisysDesktop.dataServer.convertToTerminal(currentSessionToken());await window.artisysDesktop.dataServer.restart();}
+        catch(error){button.disabled=false;button.dataset.confirming='';button.textContent='Transformar em terminal';window.ToastUI?.show?.(error.message,'error');}
+      });
+      window.artisysDesktop.dataServer.state().then(value=>{if(['lan-client','own-server'].includes(value.mode))convert.hidden=true;}).catch(()=>{});
+    }
     root.appendChild(card);
     const form=card.querySelector('form');
     const modeSummary=card.querySelector('.settings-mode-summary');
