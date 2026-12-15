@@ -1,11 +1,11 @@
 ArtiSys PDV Windows release trigger
-requested_for=publish-trocar-de-computador-backup-pendrive
-requested_at=2026-12-13
+requested_for=publish-transformar-pc-antigo-em-terminal
+requested_at=2026-12-15
 target_platform=windows-x64
 expected_next_stable_version=auto
-source_main_sha=734e933b5913f951be7af992af8e704b2334878b
-changes=PR-237-terminal-sem-pc-principal-desvincular-sem-login-backup-no-pendrive-restaurar-na-primeira-tela
-reason=client-requested-jamily-migrar-pc-principal-fetch-failed
+source_main_sha=1fd9aacf2fddca105ef66c7f089ca825301aa46c
+changes=PR-238-transformar-pc-antigo-em-terminal-arquiva-banco-sem-apagar
+reason=client-requested-jamily-pc-antigo-virar-terminal
 constraints=non-fiscal-local-first-open-source-no-mandatory-paid-services-preserve-sales-stocks-history-offline-first
 requires=full-verify-windows-build-signature-manifest-updater-metadata-qa-before-release
 publish=stable-github-release-if-and-only-if-all-workflow-gates-pass
