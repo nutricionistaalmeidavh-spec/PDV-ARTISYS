@@ -93,3 +93,32 @@ test('apaga rascunho, mas preserva aviso já publicado',async()=>{
   const remove=id=>c.call('/v1/admin/announcements/'+id,{method:'DELETE',cookie:c.cookie});
   assert.equal((await remove(draft)).status,200);assert.equal((await remove(sent)).status,409);
 });
+
+test('conta versões por dia sem identificar o computador',async()=>{
+  const c=await setup(),get=query=>c.call('/v1/announcements?'+query);
+  for(const q of ['product=PDV&version=2.0.22','product=PDV&version=2.0.23&first=1','product=PDV&version=2.0.23&first=1','product=PDV&version=2.0.23','product=PDV&version=2.0.9&first=1','product=POSPDV&version=2.0.2&first=1'])assert.equal((await get(q)).status,200);
+  assert.equal((await c.call('/v1/admin/announcements/usage')).status,401);
+  const {today,versions}=await (await c.call('/v1/admin/announcements/usage',{cookie:c.cookie})).json();
+  assert.deepEqual(versions,[
+    {product:'PDV',version:'2.0.23',today:2,bestDay:2,queries:3,lastDay:today},
+    {product:'PDV',version:'2.0.22',today:0,bestDay:0,queries:1,lastDay:today},
+    {product:'PDV',version:'2.0.9',today:1,bestDay:1,queries:1,lastDay:today},
+    {product:'POSPDV',version:'2.0.2',today:1,bestDay:1,queries:1,lastDay:today}]);
+});
+
+test('versões inventadas não enchem a tabela nem bloqueiam as reais',async()=>{
+  const c=await setup();
+  for(let i=0;i<70;i++)assert.equal((await c.call(`/v1/announcements?product=PDV&version=9.0.${i}&first=1`)).status,200);
+  await c.call('/v1/announcements?product=PDV&version=9.0.0&first=1');
+  const {versions}=await (await c.call('/v1/admin/announcements/usage',{cookie:c.cookie})).json();
+  assert.equal(versions.length,60);assert.equal(versions.find(x=>x.version==='9.0.0').today,2);
+});
+
+test('falha na contagem não impede a entrega dos avisos',async()=>{
+  const {handleAnnouncements}=await import('../cloudflare/account/src/announcements.mjs');
+  const {createD1:make}=require('./support/d1-sqlite.cjs'),db=make();
+  const broken={prepare:sql=>{if(sql.includes('INTO announcement_usage'))throw new Error('sem cota');return db.prepare(sql);}};
+  const url=new URL(ORIGIN+'/v1/announcements?product=PDV&version=2.0.23&first=1');
+  const r=await handleAnnouncements(new Request(url),{artisys:broken},url,{});
+  assert.equal(r.status,200);assert.deepEqual(await r.json(),{announcements:[]});
+});

@@ -15,6 +15,7 @@ button{font:inherit;font-weight:700;min-height:44px;border-radius:10px;border:1p
 .list{display:grid;gap:12px;margin-top:16px}.item{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:8px 20px}.item h3{margin:0;font-size:16px;overflow-wrap:anywhere}.item p{margin:4px 0;white-space:pre-wrap;overflow-wrap:anywhere}.meta{font-size:13px;color:var(--muted)}
 .nums{display:flex;gap:20px;text-align:right}.nums b{display:block;font-size:22px;font-variant-numeric:tabular-nums}.nums span{font-size:12px;color:var(--muted)}.acts{grid-column:1/-1;display:flex;gap:8px;flex-wrap:wrap}
 .tag{display:inline-block;border-radius:6px;padding:3px 8px;font-size:12px;font-weight:700;background:#eef2f7;color:#334766;margin-bottom:6px}.tag.ACTIVE{background:#dff7ea;color:#0b6b41}.tag.DRAFT{background:#fff0db;color:#8a4600}
+.use{margin-top:24px}.scroll{overflow-x:auto}table{width:100%;border-collapse:collapse;font-size:14px}th,td{padding:10px 8px;border-bottom:1px solid var(--line);text-align:right;font-variant-numeric:tabular-nums;white-space:nowrap}th:first-child,td:first-child,th:nth-child(2),td:nth-child(2){text-align:left}th{font-size:12px;color:var(--muted)}
 #msg{min-height:22px;margin:12px 0 0;font-weight:600}#msg.bad{color:#b42318}#msg.ok{color:#0b6b41}
 @media(max-width:820px){.grid,.two,.item{grid-template-columns:1fr}.nums{text-align:left}.card{padding:16px}}`;
 
@@ -57,6 +58,19 @@ async function load(){
     if(!announcements.length)list.append(el('p','hint','Nenhum aviso ainda. Crie o primeiro acima.'));
   }catch(e){list.replaceChildren(el('p','hint','Não foi possível carregar: '+e.message))}
 }
+const shortDay=day=>day.slice(8,10)+'/'+day.slice(5,7);
+async function usage(){
+  const box=$('#usage');
+  try{
+    const {today,versions}=await api('/v1/admin/announcements/usage');
+    if(!versions.length)return box.replaceChildren(el('p','hint','Nenhuma consulta registrada ainda.'));
+    const table=el('table'),head=el('tr'),body=el('tbody'),thead=el('thead');
+    for(const t of ['Sistema','Versão','Hoje','Maior dia (7 dias)','Consultas (7 dias)','Última vez']){const th=el('th','',t);th.scope='col';head.append(th)}
+    thead.append(head);
+    body.append(...versions.map(x=>{const tr=el('tr');for(const t of [NAMES[x.product]||x.product,x.version,x.today||'–',x.bestDay||'–',x.queries,x.lastDay===today?'hoje':shortDay(x.lastDay)])tr.append(el('td','',t));return tr}));
+    table.append(thead,body);box.replaceChildren(table);
+  }catch(e){box.replaceChildren(el('p','hint','Não foi possível carregar: '+e.message))}
+}
 form.addEventListener('input',preview);
 form.addEventListener('submit',async e=>{
   e.preventDefault();const b=$('#save');b.disabled=true;say('');
@@ -67,7 +81,7 @@ form.addEventListener('submit',async e=>{
     form.reset();preview();say('Rascunho salvo. Ele só aparece para os clientes depois de publicar.',true);await load();
   }catch(err){say(err.message)}finally{b.disabled=false}
 });
-preview();load();`;
+preview();load();usage();`;
 
 export function announcementsPage(products){
   const nonce=crypto.randomUUID();
@@ -86,6 +100,8 @@ export function announcementsPage(products){
 <aside class="card"><h2>Como o cliente vê</h2><div class="preview"><div class="pop"><small id="p-kind"></small><strong id="p-title"></strong><p id="p-body"></p><div><span id="p-main" class="main"></span><span id="p-later">Agora não</span></div></div></div></aside></div>
 <div id="list" class="list" aria-live="polite"><p class="hint">Carregando avisos…</p></div>
 <p class="hint">As contagens incluem só clientes que autorizaram métricas de uso, então o número real tende a ser maior. Quem toca em "Tenho interesse" chega direto no seu WhatsApp.</p>
+<section class="card use"><h2>Versões em uso</h2><div id="usage" class="scroll" aria-live="polite"><p class="hint">Carregando versões…</p></div>
+<p class="hint">"Hoje" e "Maior dia" contam computadores, uma vez por dia cada, sem identificar o cliente. Valem a partir do PDV ArtiSys 2.0.23, PDV Nexus 2.0.11, PDV Plus 0.6.10 e POSPDV 2.0.2. Antes delas só existe o total de consultas, em que um computador conta toda vez que abre o sistema. Versões sem avisos não aparecem.</p></section>
 </div><script id="names" type="application/json" nonce="${nonce}">${JSON.stringify(products).replace(/</g,'\\u003c')}</script><script nonce="${nonce}">${SCRIPT}</script></body></html>`,{headers:{
     'content-type':'text/html; charset=utf-8','cache-control':'no-store','x-frame-options':'DENY','referrer-policy':'same-origin',
     'content-security-policy':`default-src 'none'; style-src 'unsafe-inline'; script-src 'nonce-${nonce}'; connect-src 'self'; form-action 'self'; base-uri 'none'; frame-ancestors 'none'`
