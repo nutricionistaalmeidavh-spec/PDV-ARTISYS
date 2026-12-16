@@ -38,10 +38,30 @@ function sanitize(payload){
     }));
 }
 
+// Electron 22 (Windows 7 e 8) não tem fetch no processo principal.
+function httpFetch(target,{method='GET',headers={},body,signal}={}){
+  return new Promise((resolve,reject)=>{
+    const url=new URL(target);
+    const client=url.protocol==='http:'?require('node:http'):require('node:https');
+    const request=client.request(url,{method,headers,signal},response=>{
+      let text='';
+      response.setEncoding('utf8');
+      response.on('data',chunk=>{
+        text+=chunk;
+        if(text.length>MAX_RESPONSE)request.destroy(new Error('Resposta de avisos acima do limite.'));
+      });
+      response.on('error',reject);
+      response.on('end',()=>resolve({ok:response.statusCode>=200&&response.statusCode<300,status:response.statusCode,text:async()=>text}));
+    });
+    request.on('error',reject);
+    request.end(body);
+  });
+}
+
 function createAnnouncementsService({
   product,productName,version,endpoint,statePath,enabled=true,
   whatsapp=ARTISYS_WHATSAPP,openExternal,canReport=()=>false,
-  fetchImpl=globalThis.fetch,now=Date.now,logger=console
+  fetchImpl=globalThis.fetch||httpFetch,now=Date.now,logger=console
 }={}){
   if(!product||!version||!statePath)throw new TypeError('product, version e statePath sao obrigatorios.');
   let state=loadState(statePath);
@@ -126,25 +146,29 @@ function createAnnouncementsService({
   function dismiss(id){if(!find(id))return false;markRead([id]);void report(id,'DISMISS');return true;}
   function setOffers(value){state.offersEnabled=Boolean(value);save();}
 
-  async function interest(id){
+  function interestUrl(id){
     const item=find(id);
     if(!item||item.kind!=='OFFER')throw new Error('Este aviso não está mais disponível.');
     const message=item.whatsappText||`Olá! Vi o aviso "${item.title}" no ${productName||'sistema'} e tenho interesse.`;
     // O número vem sempre do aplicativo, nunca do texto recebido pela internet.
-    await openExternal(`https://wa.me/${whatsapp}?text=${encodeURIComponent(`${message}\n\n(${productName||product} ${version})`)}`);
-    markRead([id]);void report(id,'INTEREST');
-    return true;
+    return `https://wa.me/${whatsapp}?text=${encodeURIComponent(`${message}\n\n(${productName||product} ${version})`)}`;
   }
-  return {refresh,current,snapshot,markRead,popupShown,dismiss,interest,setOffers};
+  async function interest(id){
+    const url=interestUrl(id);
+    if(openExternal)await openExternal(url);
+    markRead([id]);void report(id,'INTEREST');
+    return url;
+  }
+  return {refresh,current,snapshot,markRead,popupShown,dismiss,interest,interestUrl,setOffers};
 }
 
-function registerAnnouncementsIpc({ipcMain,service,isTrustedSender}={}){
+function registerAnnouncementsIpc({ipcMain,service,isTrustedSender,isManager=input=>input.manager===true}={}){
   if(!ipcMain||!service||typeof isTrustedSender!=='function')throw new TypeError('ipcMain, service e isTrustedSender sao obrigatorios.');
   const handle=(channel,run)=>ipcMain.handle(channel,async(event,input={})=>{
     if(!isTrustedSender(event))throw new Error('Origem IPC nao autorizada.');
     return run(input&&typeof input==='object'?input:{});
   });
-  const view=input=>({manager:input.manager===true});
+  const view=input=>({manager:Boolean(isManager(input))});
   handle('artisys:announcements:state',input=>service.current(view(input)));
   handle('artisys:announcements:read',input=>{service.markRead(input.ids);return service.snapshot(view(input));});
   handle('artisys:announcements:popup',input=>service.popupShown(String(input.id||'')));
@@ -153,4 +177,4 @@ function registerAnnouncementsIpc({ipcMain,service,isTrustedSender}={}){
   handle('artisys:announcements:offers',input=>{service.setOffers(input.enabled===true);return service.snapshot(view(input));});
 }
 
-module.exports={ARTISYS_WHATSAPP,POPUP_INTERVAL_MS,createAnnouncementsService,registerAnnouncementsIpc,sanitize};
+module.exports={ARTISYS_WHATSAPP,POPUP_INTERVAL_MS,createAnnouncementsService,registerAnnouncementsIpc,sanitize,httpFetch};
