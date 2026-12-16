@@ -4,6 +4,8 @@ import {announcementsPage} from './announcements-ui.mjs';
 
 export const ANNOUNCEMENT_PRODUCTS=Object.freeze({
   PDV:'PDV ArtiSys',
+  PDV_NEXUS:'PDV Nexus',
+  PDV_PLUS:'PDV Plus',
   OFICINA:'ArtiSys Oficina',
   ALMOXARIFADO:'ArtiSys Almoxarifado',
   PETSHOP:'PetShop ArtiSys',

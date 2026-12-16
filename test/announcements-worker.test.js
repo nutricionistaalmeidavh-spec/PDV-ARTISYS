@@ -51,6 +51,14 @@ test('filtra por sistema e por versão mínima',async()=>{
   assert.equal((await c.call('/v1/announcements?product=OUTRO&version=1.0.0')).status,400);
 });
 
+test('aceita os PDVs que não usam a Central para licença',async()=>{
+  const c=await setup(),id=await create(c,offer({products:['PDV_NEXUS','PDV_PLUS']}));
+  await status(c,id,'ACTIVE');
+  assert.equal((await list(c,'PDV_NEXUS','2.0.9')).length,1);
+  assert.equal((await list(c,'PDV_PLUS','0.6.8')).length,1);
+  assert.equal((await list(c,'PDV_NEXUS_2','2.0.9')).length,0);
+});
+
 test('valida o conteúdo e exige data final em oferta',async()=>{
   const c=await setup();
   for(const bad of [{title:''},{body:'x'.repeat(281)},{products:[]},{products:['OUTRO']},{products:['toString']},{minVersion:'2'},{endsOn:''},{endsOn:'2020-01-01'},{kind:'OUTRO'}])
