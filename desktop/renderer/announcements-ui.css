@@ -1,0 +1,34 @@
+.notice-trigger[hidden],.notice-panel[hidden],.notice-popup[hidden],.notice-badge[hidden]{display:none}
+.notice-trigger{-webkit-app-region:no-drag;position:relative;flex:none;display:grid;place-items:center;width:44px;height:44px;border:0;border-radius:var(--radius-sm);background:transparent;color:inherit;cursor:pointer}
+.notice-trigger:hover{background:rgba(127,151,190,.18)}
+.notice-badge{position:absolute;top:4px;right:3px;min-width:18px;height:18px;padding:0 5px;border-radius:9px;background:var(--danger);color:#fff;font-size:11px;font-weight:800;line-height:18px;text-align:center}
+.notice-panel,.notice-popup{-webkit-app-region:no-drag;position:fixed;z-index:45;right:22px;background:var(--surface);color:var(--ink);border:1px solid var(--line);border-radius:var(--radius);box-shadow:var(--shadow);overflow-wrap:anywhere}
+.notice-panel{top:80px;display:flex;flex-direction:column;width:min(372px,calc(100vw - 44px));max-height:calc(100vh - 140px)}
+.notice-panel:focus{outline:none}
+.notice-head{display:flex;align-items:center;justify-content:space-between;padding:var(--space-2) var(--space-2) var(--space-2) var(--space-5);border-bottom:1px solid var(--line)}
+.notice-head h2{margin:0;font-size:16px}
+.notice-close{width:44px;height:44px;border:0;border-radius:var(--radius-sm);background:transparent;color:var(--text-label);font-size:22px;cursor:pointer}
+.notice-list{overflow:auto}
+.notice-item{padding:var(--space-4) var(--space-5);border-bottom:1px solid var(--line-soft)}
+.notice-item[data-unread=true]{background:var(--surface-selected)}
+.notice-item small,.notice-popup small{color:var(--text-label);font-size:12px;font-weight:650}
+.notice-item strong,.notice-popup strong{display:block;margin:var(--space-1) 0;font-size:15px;line-height:1.35}
+.notice-item p,.notice-popup p{margin:0;color:var(--text-label);font-size:14px;line-height:1.5;white-space:pre-wrap}
+.notice-item .notice-primary{margin-top:var(--space-3)}
+.notice-list .notice-empty{margin:0;padding:var(--space-6) var(--space-5);color:var(--text-label)}
+.notice-offers{display:flex;align-items:center;gap:var(--space-2);min-height:48px;padding:0 var(--space-5);border-top:1px solid var(--line);font-size:13px;color:var(--text-label);cursor:pointer}
+.notice-popup{bottom:66px;width:min(352px,calc(100vw - 44px));padding:var(--space-5)}
+.notice-actions{display:flex;justify-content:flex-end;gap:var(--space-2);margin-top:var(--space-4)}
+.notice-primary,.notice-secondary{min-height:44px;padding:0 var(--space-4);border-radius:var(--radius-sm);font-weight:700;cursor:pointer}
+.notice-primary{border:1px solid var(--artisys-blue);background:var(--artisys-blue);color:#fff}
+.notice-secondary{border:1px solid var(--line);background:var(--surface);color:var(--ink)}
+.notice-primary:disabled{opacity:.6;cursor:wait}
+@media (prefers-reduced-motion:no-preference){.notice-popup{animation:notice-in .18s ease-out}}
+@keyframes notice-in{from{opacity:0;transform:translateY(8px)}}
+/* O ícone ocupa espaço no topo: mantém relógio em duas linhas e encurta só o cargo do operador. */
+#app-topbar .notice-trigger{margin-inline:-10px}
+#app-topbar .clock{flex:none;white-space:pre}
+#app-topbar .operator-pill{min-width:0}
+#app-topbar .operator-pill small{overflow:hidden;text-overflow:ellipsis}
+@media (max-width:1400px){#app-topbar .operator-pill small{display:none}}
+@media (max-width:1240px){#app-topbar{gap:10px}#app-topbar .notice-trigger{margin-inline:-4px}#app-topbar .status-pill,#app-topbar .context-pill{padding-inline:8px}}

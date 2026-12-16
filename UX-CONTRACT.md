@@ -235,3 +235,11 @@ An area whose navigation mode is `group` has exactly one sidebar destination; it
 - A fila principal mostra somente pedidos em andamento. Concluídos e cancelados ficam em Histórico com data e hora. Registros antigos de senhas permanecem preservados, e os ainda abertos oferecem somente ações para concluir a operação anterior.
 - Se o pedido foi salvo mas falhou o envio à produção, a interface preserva o pedido e oferece reenviar o mesmo registro, evitando duplicar pedido e senha.
 
+## Avisos da ArtiSys
+
+- `desktop/announcements-service.cjs` é dono da consulta, leitura e limites; `desktop/renderer/announcements-ui.js` só apresenta. O renderer não acessa a internet.
+- O popup só pode abrir na tela inicial, antes de qualquer outra rota ser aberta na sessão, nunca sobre login, diálogo, tour ou atualização. Cada aviso abre uma vez por computador, com intervalo mínimo de 7 dias entre popups.
+- O popup não recebe foco, para não capturar leitor de código de barras nem teclado.
+- Oferta exige `settings.manage`. Novidade aparece para todos os usuários.
+- Texto recebido é exibido como texto puro, e o botão de interesse abre somente o WhatsApp fixo da ArtiSys.
+- Falha de rede é silenciosa e nunca bloqueia a operação.

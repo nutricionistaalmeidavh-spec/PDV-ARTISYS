@@ -153,6 +153,10 @@ Depois do deploy, configure explicitamente `PDV_TELEMETRY_ENDPOINT` com a URL ex
 
 Detalhes operacionais: `docs/operations/telemetry.md`.
 
+## Avisos da ArtiSys
+
+Um ícone de mensagem no topo mostra novidades e ofertas publicadas na Central (`/admin/avisos`), sem nova versão do PDV. Sem internet, nada aparece e a operação segue normal. Ofertas são exibidas somente para quem administra o sistema e podem ser desligadas no próprio painel. Detalhes: `docs/operations/avisos.md`.
+
 ## Hardware
 
 A impressão padrão usa `PDV_PRINTER_MODE=electron`. Impressoras térmicas Epson/Star e interfaces seriais são suportadas por drivers locais explícitos. Balança e gaveta serial são opcionais e usam as configurações `PDV_SCALE_*` e `PDV_DRAWER_*`.

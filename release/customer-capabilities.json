@@ -665,6 +665,39 @@
           "marker": "Esqueci minha senha"
         }
       ]
+    },
+    {
+      "id": "desktop.announcements",
+      "exposure": "customer",
+      "status": "supported",
+      "targetPhase": 0,
+      "declaredCapabilities": [
+        "artisys-in-app-announcements"
+      ],
+      "backend": [
+        {
+          "path": "desktop/announcements-service.cjs",
+          "marker": "createAnnouncementsService"
+        }
+      ],
+      "api": [
+        {
+          "path": "cloudflare/account/src/announcements.mjs",
+          "marker": "/v1/announcements"
+        }
+      ],
+      "client": [
+        {
+          "path": "desktop/preload.cjs",
+          "marker": "artisys:announcements:state"
+        }
+      ],
+      "ui": [
+        {
+          "path": "desktop/renderer/announcements-ui.js",
+          "marker": "notice-trigger"
+        }
+      ]
     }
   ]
 }
