@@ -1,11 +1,11 @@
 ArtiSys PDV Windows release trigger
-requested_for=publish-avisos-da-artisys
+requested_for=publish-versoes-em-uso
 requested_at=2026-12-16
 target_platform=windows-x64
 expected_next_stable_version=auto
-source_main_sha=22f5e3b4dabda736c691a20d52073fd197f6b7c5
-changes=PR-239-icone-de-mensagens-e-popup-de-avisos-PR-240-nexus-e-plus-na-central
-reason=victor-approved-avisos-e-whatsapp-dentro-do-sistema
+source_main_sha=3c4df70d75fc2d08ff4bd2bb0493eb827c03a07e
+changes=contagem-de-computadores-por-versao-sem-identificar-cliente
+reason=victor-approved-painel-de-versoes-em-uso
 constraints=non-fiscal-local-first-open-source-no-mandatory-paid-services-preserve-sales-stocks-history-offline-first
 requires=full-verify-windows-build-signature-manifest-updater-metadata-qa-before-release
 publish=stable-github-release-if-and-only-if-all-workflow-gates-pass

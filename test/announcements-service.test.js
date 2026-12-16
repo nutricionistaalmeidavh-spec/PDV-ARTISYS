@@ -13,7 +13,7 @@ function setup(t,{items=[notice(1)],report=false,offline=false,...extra}={}){
   const ctx={time:Date.parse('2026-12-16T12:00:00.000Z'),requests:[],opened:[],items,offline};
   ctx.make=()=>createAnnouncementsService({
     product:'PDV',productName:'PDV ArtiSys',version:'2.0.14',endpoint:'https://central.example',statePath:path.join(dir,'announcements.json'),
-    now:()=>ctx.time,canReport:()=>report,openExternal:async url=>{ctx.opened.push(url);},
+    countUsage:false,now:()=>ctx.time,canReport:()=>report,openExternal:async url=>{ctx.opened.push(url);},
     fetchImpl:async(url,options={})=>{ctx.requests.push({url:String(url),...options});if(ctx.offline)throw new Error('offline');return Response.json(options.method==='POST'?{accepted:true}:{announcements:ctx.items});},...extra
   });
   ctx.service=ctx.make();return ctx;
@@ -23,6 +23,15 @@ const settle=()=>new Promise(resolve=>setTimeout(resolve,20));
 test('consulta manda só sistema e versão',async t=>{
   const c=setup(t);await c.service.current({manager:true});
   assert.equal(c.requests.length,1);assert.equal(c.requests[0].url,'https://central.example/v1/announcements?product=PDV&version=2.0.14');
+});
+test('conta o computador uma vez por dia, só depois de conseguir consultar',async t=>{
+  const c=setup(t,{countUsage:true,offline:true}),first=()=>new URL(c.requests.at(-1).url).searchParams.get('first');
+  await c.service.refresh();assert.equal(first(),'1');
+  c.offline=false;await c.service.refresh();assert.equal(first(),'1');
+  await c.service.refresh();assert.equal(first(),null);
+  const reopened=c.make();await reopened.refresh();assert.equal(first(),null);
+  c.time+=864e5;await reopened.refresh();assert.equal(first(),'1');
+  assert.deepEqual([...new URL(c.requests.at(-1).url).searchParams.keys()],['product','version','first']);
 });
 test('sem internet não mostra nada, não dá erro e não insiste a cada chamada',async t=>{
   const c=setup(t,{offline:true});

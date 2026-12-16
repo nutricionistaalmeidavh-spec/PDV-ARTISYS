@@ -21,6 +21,9 @@ const STATUSES=['DRAFT','ACTIVE','PAUSED'];
 const EVENTS=['VIEW','DISMISS','INTEREST'];
 const MAX_RECEIPTS=60000;
 const PUBLIC_LIMIT=20;
+const USAGE_VERSIONS_PER_DAY=60;
+const USAGE_DAYS=30;
+const USAGE_KEEP_DAYS=400;
 
 const json=(body,status=200)=>new Response(JSON.stringify(body),{status,headers:{'content-type':'application/json; charset=utf-8','cache-control':'no-store','x-content-type-options':'nosniff'}});
 const fail=message=>Object.assign(new Error(message),{statusCode:400});
@@ -87,15 +90,49 @@ async function schema(db){
     product TEXT NOT NULL, app_version TEXT, created_at TEXT NOT NULL,
     PRIMARY KEY(announcement_id,receipt_id,event))`).run();
   await db.prepare('CREATE INDEX IF NOT EXISTS idx_announcements_status ON announcements(status,published_at)').run();
+  await db.prepare(`CREATE TABLE IF NOT EXISTS announcement_usage (
+    day TEXT NOT NULL, product TEXT NOT NULL, version TEXT NOT NULL,
+    queries INTEGER NOT NULL DEFAULT 0, computers INTEGER NOT NULL DEFAULT 0,
+    PRIMARY KEY(day,product,version))`).run();
   ready.add(db);
 }
 
 function rowProducts(row){try{const value=JSON.parse(row.products_json);return Array.isArray(value)?value:[];}catch{return [];}}
 const live=(row,now)=>row.status==='ACTIVE'&&(!row.ends_at||row.ends_at>now);
 
+// Dia no horário de Brasília (UTC-3).
+export const usageDay=(now=Date.now(),back=0)=>new Date(now-3*36e5-back*864e5).toISOString().slice(0,10);
+
+// Soma totais por sistema, versão e dia. Não grava IP, loja nem identificador do computador.
+async function countUsage(db,product,version,first){
+  const day=usageDay(),clean=parseVersion(version).join('.');
+  // O teto impede que versões inventadas encham a tabela.
+  await db.prepare(`INSERT INTO announcement_usage(day,product,version,queries,computers)
+    SELECT ?,?,?,1,? WHERE EXISTS(SELECT 1 FROM announcement_usage WHERE day=? AND product=? AND version=?)
+      OR (SELECT COUNT(*) FROM announcement_usage WHERE day=? AND product=?)<?
+    ON CONFLICT(day,product,version) DO UPDATE SET queries=queries+1,computers=computers+excluded.computers`)
+    .bind(day,product,clean,first?1:0,day,product,clean,day,product,USAGE_VERSIONS_PER_DAY).run();
+}
+
+async function adminUsage(db){
+  const now=Date.now(),today=usageDay(now),since=usageDay(now,USAGE_DAYS-1),week=usageDay(now,6);
+  await db.prepare('DELETE FROM announcement_usage WHERE day<?').bind(usageDay(now,USAGE_KEEP_DAYS)).run();
+  const rows=(await db.prepare(`SELECT product,version,MAX(day) AS last_day,
+      SUM(CASE WHEN day=? THEN computers ELSE 0 END) AS today,
+      MAX(CASE WHEN day>=? THEN computers ELSE 0 END) AS best_day,
+      SUM(CASE WHEN day>=? THEN queries ELSE 0 END) AS queries
+    FROM announcement_usage WHERE day>=? GROUP BY product,version`).bind(today,week,week,since).all()).results||[];
+  const newer=(a,b)=>{const x=parseVersion(a),y=parseVersion(b);for(let i=0;i<3;i++)if(x[i]!==y[i])return y[i]-x[i];return 0;};
+  return json({today,versions:rows.filter(row=>Object.hasOwn(ANNOUNCEMENT_PRODUCTS,row.product))
+    .map(row=>({product:row.product,version:row.version,today:Number(row.today),bestDay:Number(row.best_day),queries:Number(row.queries),lastDay:row.last_day}))
+    .sort((a,b)=>a.product.localeCompare(b.product)||newer(a.version,b.version))});
+}
+
 async function publicList(url,db){
   const product=String(url.searchParams.get('product')||'').toUpperCase(),version=url.searchParams.get('version');
   if(!Object.hasOwn(ANNOUNCEMENT_PRODUCTS,product)||!parseVersion(version))return json({error:'Sistema ou versão inválidos.'},400);
+  // A contagem nunca pode impedir o cliente de receber os avisos.
+  try{await countUsage(db,product,version,url.searchParams.get('first')==='1');}catch(error){console.warn('Contagem de versão indisponível.',error?.message);}
   const now=new Date().toISOString();
   const rows=(await db.prepare("SELECT * FROM announcements WHERE status='ACTIVE' AND (ends_at IS NULL OR ends_at>?) ORDER BY published_at DESC LIMIT 200").bind(now).all()).results||[];
   const announcements=rows.filter(row=>rowProducts(row).includes(product)&&versionAtLeast(version,row.min_version)).slice(0,PUBLIC_LIMIT)
@@ -135,6 +172,7 @@ async function adminList(db){
 async function admin(request,url,db,readBody){
   const base='/v1/admin/announcements';
   if(request.method==='GET'&&url.pathname===base)return adminList(db);
+  if(request.method==='GET'&&url.pathname===base+'/usage')return adminUsage(db);
   if(request.headers.get('origin')&&request.headers.get('origin')!==url.origin)return json({error:'Origem inválida.'},403);
   if(request.method==='POST'&&url.pathname===base){
     const item=normalizeAnnouncement(await readBody(request)),id='aviso-'+crypto.randomUUID();
