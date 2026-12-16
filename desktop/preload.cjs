@@ -83,6 +83,14 @@ contextBridge.exposeInMainWorld('artisysDesktop', {
   external: {
     openWhatsapp: (input) => ipcRenderer.invoke('artisys:external:whatsapp', input)
   },
+  announcements: {
+    state: (manager) => ipcRenderer.invoke('artisys:announcements:state', { manager: manager === true }),
+    read: (ids, manager) => ipcRenderer.invoke('artisys:announcements:read', { ids, manager: manager === true }),
+    popupShown: (id) => ipcRenderer.invoke('artisys:announcements:popup', { id }),
+    dismiss: (id, manager) => ipcRenderer.invoke('artisys:announcements:dismiss', { id, manager: manager === true }),
+    interest: (id, manager) => ipcRenderer.invoke('artisys:announcements:interest', { id, manager: manager === true }),
+    setOffers: (enabled, manager) => ipcRenderer.invoke('artisys:announcements:offers', { enabled: enabled === true, manager: manager === true })
+  },
   updater: {
     state: () => ipcRenderer.invoke('updater:state'),
     check: () => ipcRenderer.invoke('updater:check'),

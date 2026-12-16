@@ -31,6 +31,7 @@ const { migrateLegacyDataServerCredential, saveDataServerSelection, testDataServ
 const { requestTerminalConversion, applyPendingTerminalConversion } = require('./terminal-conversion.cjs');
 const { portableBackupFileName, exportPortableBackup, stagePortableRestore } = require('./portable-backup.cjs');
 const { createPaymentProviderStore, PAYGO_DOWNLOAD_URL } = require('./payment-provider-config.cjs');
+const { createAnnouncementsService, registerAnnouncementsIpc } = require('./announcements-service.cjs');
 
 let mainWindow = null;
 let runtime = null;
@@ -74,6 +75,13 @@ function currentPrintingPreferences() {
     env:process.env,
     isExistingInstall:installationWasExisting
   });
+}
+function announcementMetricsAllowed() {
+  // Segue a mesma autorização de métricas já pedida ao cliente; terminal sem base local não envia.
+  try {
+    const read=key=>runtime?.settings?.get(key,{scope:'global',defaultValue:null});
+    return read('telemetry.enabled')===true&&Number(read('telemetry.consent_version')||0)>=1&&Boolean(read('telemetry.consent_accepted_at'));
+  } catch { return false; }
 }
 function terminalCredentialConfigured() {
   try { return Boolean(terminalCredentialStore?.status?.().configured); }
@@ -543,6 +551,18 @@ function registerIpc() {
   registerImportIpc({ ipcMain, dialog, getParentWindow:()=>mainWindow, isTrustedSender:trustedSender });
   const photoClient=createProductPhotoClient({cacheDir:path.join(app.getPath('userData'),'photo-cache',bootstrapConfig?.terminalId||'PDV-01'),getApiBase:()=>apiBase,getTerminalHeaders:()=>bootstrapConfig?.profile==='terminal'?{'x-terminal-id':bootstrapConfig.terminalId,'x-terminal-key':bootstrapConfig.terminalKey}:{}});
   registerProductPhotoIpc({ipcMain,dialog,nativeImage,client:photoClient,getParentWindow:()=>mainWindow,isTrustedSender:trustedSender});
+
+  const announcementsOverride=String(process.env.PDV_ANNOUNCEMENTS_ENDPOINT||'').trim();
+  registerAnnouncementsIpc({ipcMain,isTrustedSender:trustedSender,service:createAnnouncementsService({
+    product:'PDV',
+    productName:'PDV ArtiSys',
+    version:productVersion,
+    endpoint:announcementsOverride||bootstrapConfig?.accountEndpoint||'',
+    enabled:process.env.ARTISYS_QA!=='1'||Boolean(announcementsOverride),
+    statePath:path.join(app.getPath('userData'),'announcements.json'),
+    openExternal:url=>shell.openExternal(url),
+    canReport:announcementMetricsAllowed
+  })});
 
   ipcMain.on('artisys:window:minimize', () => mainWindow?.minimize());
   ipcMain.on('artisys:window:maximize', () => {

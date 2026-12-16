@@ -54,5 +54,6 @@
   "audit-health-sanitized-logs",
   "diagnostic-zip",
   "persistent-pilot-readiness-checklist",
-  "server-terminal-and-terminal-deployment-profiles"
+  "server-terminal-and-terminal-deployment-profiles",
+  "artisys-in-app-announcements"
 ]
