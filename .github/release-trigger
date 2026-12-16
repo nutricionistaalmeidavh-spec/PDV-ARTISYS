@@ -1,11 +1,11 @@
 ArtiSys PDV Windows release trigger
-requested_for=publish-transformar-pc-antigo-em-terminal
-requested_at=2026-12-15
+requested_for=publish-avisos-da-artisys
+requested_at=2026-12-16
 target_platform=windows-x64
 expected_next_stable_version=auto
-source_main_sha=1fd9aacf2fddca105ef66c7f089ca825301aa46c
-changes=PR-238-transformar-pc-antigo-em-terminal-arquiva-banco-sem-apagar
-reason=client-requested-jamily-pc-antigo-virar-terminal
+source_main_sha=22f5e3b4dabda736c691a20d52073fd197f6b7c5
+changes=PR-239-icone-de-mensagens-e-popup-de-avisos-PR-240-nexus-e-plus-na-central
+reason=victor-approved-avisos-e-whatsapp-dentro-do-sistema
 constraints=non-fiscal-local-first-open-source-no-mandatory-paid-services-preserve-sales-stocks-history-offline-first
 requires=full-verify-windows-build-signature-manifest-updater-metadata-qa-before-release
 publish=stable-github-release-if-and-only-if-all-workflow-gates-pass
