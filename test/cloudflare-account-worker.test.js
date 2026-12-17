@@ -792,3 +792,38 @@ test('MARKETPDV has independent signed activation, delivery and single-use email
   const verify=()=>handleRequest(request('/v1/password-recovery/verify',{method:'POST',body:JSON.stringify({email,installationId,product:'MARKETPDV',code:recovery.code})}),e);
   assert.equal((await verify()).status,200);assert.equal((await verify()).status,400);
 });
+
+test('Frota na Central: e-mail, isolamento, uso único, reativação e suspensão',async()=>{
+ const {handleRequest}=await loadWorker(),e=env(),messages=[];
+ const mailer=(await import('../cloudflare/oficina-password-mailer/worker.mjs')).default;
+ const {cookie}=await login(handleRequest,e),headers=cookieHeaders(cookie);
+ const email='frota@example.invalid',product='FROTA';
+ e.MAIL_RELAY_FETCH=async(url,options)=>{
+  assert.equal(new URL(url).pathname,'/welcome-frota');
+  const old=globalThis.fetch;
+  try{
+   globalThis.fetch=async(u,o)=>handleRequest(new Request(u,o),e);
+   return await mailer.fetch(new Request(url,options),{EMAIL:{send:async m=>messages.push(m)}});
+  }finally{globalThis.fetch=old}
+ };
+ const panel=await handleRequest(request('/admin',{headers}),e);
+ assert.equal((await panel.text()).match(/value="FROTA"/g).length,2);
+ const send=(path,body,method='POST')=>handleRequest(request(path,{method,headers,body:JSON.stringify(body)}),e);
+ const data=await (await send('/v1/admin/licenses',{email,product})).json();
+ assert.equal(data.delivery.status,'sent');
+ assert.match(data.code,/^\d{6}$/);
+ assert.ok(messages[0].text.includes(data.code));
+ const verify=(code,installationId,p=product)=>send('/v1/activation/verify',{email,code,installationId,product:p});
+ const status=async()=> (await handleRequest(request('/v1/license/status?product=FROTA&installationId=frota-desktop'),e)).json();
+ assert.equal((await verify(data.code,'frota-desktop','ALMOXARIFADO')).status,400);
+ const attempts=await Promise.all(['frota-desktop','frota-desktop'].map(id=>verify(data.code,id)));
+ assert.deepEqual(attempts.map(r=>r.status).sort(),[200,400]);
+ assert.equal((await verify(data.code,'frota-second')).status,400);
+ assert.deepEqual(await status(),{active:true,product,expiresAt:null});
+ const path='/v1/admin/licenses/'+data.licenseId;
+ const rotated=await (await send(path+'/activation-code',{})).json();
+ assert.ok(messages[1].text.includes(rotated.code));
+ assert.equal((await verify(rotated.code,'frota-second')).status,200);
+ assert.equal((await send(path,{status:'SUSPENDED'},'PATCH')).status,200);
+ assert.equal((await status()).active,false);
+});

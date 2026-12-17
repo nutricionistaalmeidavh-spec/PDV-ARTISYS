@@ -14,7 +14,7 @@ const ADMIN_SESSION_COOKIE='__Host-artisys_admin_session';
 
 function json(payload,status=200){return new Response(JSON.stringify(payload),{status,headers:{'content-type':'application/json; charset=utf-8','cache-control':'no-store'}});}
 function normalizeEmail(value){const email=String(value||'').trim().toLowerCase();return /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)?email:null;}
-function normalizeProduct(value){const product=String(value||'PDV').trim().toUpperCase();return ['PDV','OFICINA','WPPPROSPECTOR','LOJA_ROUPAS','PDV_NEXUS_2','ALMOXARIFADO','NUTRIWAY','PETSHOP','POSPDV','MARKETPDV'].includes(product)?product:null;}
+function normalizeProduct(value){const product=String(value||'PDV').trim().toUpperCase();return ['PDV','OFICINA','WPPPROSPECTOR','LOJA_ROUPAS','PDV_NEXUS_2','ALMOXARIFADO','FROTA','NUTRIWAY','PETSHOP','POSPDV','MARKETPDV'].includes(product)?product:null;}
 function normalizeInstallationId(value){const id=String(value||'').trim();return /^[A-Za-z0-9._:-]{8,128}$/.test(id)?id:null;}
 function newId(prefix){return `${prefix}-${crypto.randomUUID()}`;}
 function randomCode(){const bytes=new Uint32Array(1);crypto.getRandomValues(bytes);return String(bytes[0]%1000000).padStart(6,'0');}
@@ -36,9 +36,9 @@ async function signWelcome(pepper,{email,licenseId,code,codeExpiresAt,issuedAt,p
   const enc=new TextEncoder();
   // Preserva o ticket assinado das mensagens Loja Roupas que já foram emitidas.
   const almox=product==='ALMOXARIFADO',petshop=product==='PETSHOP',pospdv=product==='POSPDV';
-  const key=await crypto.subtle.importKey('raw',enc.encode((product==='NUTRIWAY'?'nutriway-welcome-v1:':product==='MARKETPDV'?'marketpdv-welcome-v1:':pospdv?'pospdv-welcome-v1:':petshop?'petshop-welcome-v1:':almox?'almoxarifado-welcome-v1:':'loja-roupas-welcome-v1:')+pepper),
+  const key=await crypto.subtle.importKey('raw',enc.encode((product==='FROTA'?'frota-welcome-v1:':product==='NUTRIWAY'?'nutriway-welcome-v1:':product==='MARKETPDV'?'marketpdv-welcome-v1:':pospdv?'pospdv-welcome-v1:':petshop?'petshop-welcome-v1:':almox?'almoxarifado-welcome-v1:':'loja-roupas-welcome-v1:')+pepper),
     {name:'HMAC',hash:'SHA-256'},false,['sign']);
-  const signedFields=product==='NUTRIWAY'||almox||petshop||pospdv||product==='MARKETPDV'?[email,licenseId,code,codeExpiresAt,issuedAt,product]:
+  const signedFields=product==='FROTA'||product==='NUTRIWAY'||almox||petshop||pospdv||product==='MARKETPDV'?[email,licenseId,code,codeExpiresAt,issuedAt,product]:
     [email,licenseId,code,codeExpiresAt,issuedAt];
   const sig=await crypto.subtle.sign('HMAC',key,enc.encode(JSON.stringify(signedFields)));
   return Array.from(new Uint8Array(sig),x=>x.toString(16).padStart(2,'0')).join('');
@@ -297,13 +297,13 @@ function recoveryPepper(env){return String(env.RECOVERY_PEPPER||env.ACTIVATION_P
 async function deliverCommercialWelcome({email,licenseId,code,codeExpiresAt,issuedAt,product},env){
   const pepper=String(env.ACTIVATION_PEPPER||'').trim();
   if(!pepper)return {status:'failed',reason:'activation_pepper_missing'};
-  if(!['ALMOXARIFADO','NUTRIWAY','LOJA_ROUPAS','PETSHOP','POSPDV','MARKETPDV'].includes(product))
+  if(!['ALMOXARIFADO','FROTA','NUTRIWAY','LOJA_ROUPAS','PETSHOP','POSPDV','MARKETPDV'].includes(product))
     return {status:'failed',reason:'product_not_supported'};
   const payload={email,licenseId,code,codeExpiresAt,issuedAt,...(product!=='LOJA_ROUPAS'?{product}:{})};
   payload.signature=await signWelcome(pepper,{...payload,product});
   try{
     const sender=env.MAIL_RELAY_FETCH||fetch;
-    const response=await sender(product==='NUTRIWAY'?'https://oficina-mail.artisys.dev/welcome-nutriway':product==='MARKETPDV'?WELCOME_MARKETPDV_RELAY_URL:product==='POSPDV'?WELCOME_POSPDV_RELAY_URL:product==='PETSHOP'?WELCOME_PETSHOP_RELAY_URL:product==='ALMOXARIFADO'?WELCOME_ALMOX_RELAY_URL:WELCOME_RELAY_URL,{
+    const response=await sender(product==='FROTA'?'https://oficina-mail.artisys.dev/welcome-frota':product==='NUTRIWAY'?'https://oficina-mail.artisys.dev/welcome-nutriway':product==='MARKETPDV'?WELCOME_MARKETPDV_RELAY_URL:product==='POSPDV'?WELCOME_POSPDV_RELAY_URL:product==='PETSHOP'?WELCOME_PETSHOP_RELAY_URL:product==='ALMOXARIFADO'?WELCOME_ALMOX_RELAY_URL:WELCOME_RELAY_URL,{
       method:'POST',redirect:'manual',
       headers:{'content-type':'application/json'},
       body:JSON.stringify(payload),
@@ -323,7 +323,7 @@ async function authorizeWelcomeRelay(request,env){
     code=String(body.code||''),codeExpiresAt=String(body.codeExpiresAt||''),
     issuedAt=String(body.issuedAt||''),signature=String(body.signature||'');
   const product=body.product==null?'LOJA_ROUPAS':String(body.product||'');
-  if(!['LOJA_ROUPAS','ALMOXARIFADO','NUTRIWAY','PETSHOP','POSPDV','MARKETPDV'].includes(product))return json({authorized:false},403);
+  if(!['LOJA_ROUPAS','ALMOXARIFADO','FROTA','NUTRIWAY','PETSHOP','POSPDV','MARKETPDV'].includes(product))return json({authorized:false},403);
   const age=Date.now()-Date.parse(issuedAt);
   if(!email||!/^[A-Za-z0-9_-]{3,128}$/.test(licenseId)||!/^[0-9]{6}$/.test(code)||
     !/^[a-f0-9]{64}$/i.test(signature)||!Number.isFinite(age)||Math.abs(age)>65000||
@@ -372,11 +372,13 @@ async function verifyActivation(request,env){
   const entitlement=['PDV_NEXUS_2','PETSHOP','POSPDV','MARKETPDV'].includes(product)?await signNexusEntitlement(env,{licenseId:license.id,email,installationId,product,kind:'COMMERCIAL',issuedAt:now,expiresAt:license.expiresAt||null}):undefined;
   const prior=await store.findInstallation(installationId);
   if(prior&&String(prior.product||'PDV')!==product)return json({error:'Instalacao ja vinculada a outro produto.'},409);
+  // Claim the single-use Frota code before persisting the installation.
+  if(product==='FROTA'&&!await store.consumeActivationToken(token.id,now))return json({error:'Código já utilizado ou expirado.'},400);
   const installation={installationId,accountId:token.accountId||license.accountId||null,licenseId:license.id,accountEmail:email,product,status:'ACTIVE',activatedAt:now};
   if(['WPPPROSPECTOR','PETSHOP','POSPDV','MARKETPDV'].includes(product)){
     if(!await store.registerCRMInstallation(installation,product==='WPPPROSPECTOR'?Number(license.maxDevices||3):1))return json({error:'Limite de computadores desta licenca atingido. Desative um dispositivo na Central antes de ativar outro.'},409);
   }else await store.saveInstallation(installation);
-  const consumed=await store.consumeActivationToken(token.id,now);
+  const consumed=product==='FROTA'||await store.consumeActivationToken(token.id,now);
   if(['POSPDV','MARKETPDV'].includes(product)&&consumed!==true)return json({error:'Codigo ja utilizado ou expirado.'},400);
   return json({licenseId:license.id,accountEmail:email,product,expiresAt:license.expiresAt||null,activatedAt:now,...(entitlement?{entitlement}:{})});
 }
@@ -586,7 +588,7 @@ th{font-size:12px;text-transform:uppercase;letter-spacing:.04em;color:#71717a}.m
   <div class="card">
     <h2>Liberar novo acesso</h2>
     <div class="row">
-      <div class="field"><label for="product">Produto</label><select id="product"><option value="PDV">PDV ArtiSys</option><option value="OFICINA">ArtiSys Oficina</option><option value="NUTRIWAY">NutriWay</option><option value="ALMOXARIFADO">ArtiSys Almoxarifado</option><option value="PETSHOP">PetShop ArtiSys</option><option value="MARKETPDV">MarketPDV</option><option value="POSPDV">POSPDV ArtiSys</option><option value="WPPPROSPECTOR">ArtiSys CRM WhatsApp Prospector</option><option value="LOJA_ROUPAS">Loja Roupas</option><option value="PDV_NEXUS_2">PDV Nexus 2.0</option></select></div>
+      <div class="field"><label for="product">Produto</label><select id="product"><option value="PDV">PDV ArtiSys</option><option value="OFICINA">ArtiSys Oficina</option><option value="NUTRIWAY">NutriWay</option><option value="ALMOXARIFADO">ArtiSys Almoxarifado</option><option value="FROTA">ArtiSys Frota</option><option value="PETSHOP">PetShop ArtiSys</option><option value="MARKETPDV">MarketPDV</option><option value="POSPDV">POSPDV ArtiSys</option><option value="WPPPROSPECTOR">ArtiSys CRM WhatsApp Prospector</option><option value="LOJA_ROUPAS">Loja Roupas</option><option value="PDV_NEXUS_2">PDV Nexus 2.0</option></select></div>
       <div class="field"><label for="email">E-mail do cliente</label><input id="email" type="email" autocomplete="email" placeholder="cliente@empresa.com"></div>
       <div class="field"><label for="expires">Validade da licença <span class="hint">(vazio = vitalícia)</span></label><input id="expires" type="date"></div>
        <div class="field" id="crm-device-field" hidden><label for="maxDevices">Computadores por loja (CRM)</label><input id="maxDevices" type="number" min="1" max="20" value="3"></div>
@@ -602,7 +604,7 @@ th{font-size:12px;text-transform:uppercase;letter-spacing:.04em;color:#71717a}.m
   </div>
 
   <div class="card">
-    <h2>Licenças</h2><div class="row"><label class="field">Filtrar por produto<select id="filter-product"><option value="all">Todos os produtos</option><option value="PDV_NEXUS_2">PDV Nexus 2.0</option><option value="PDV">PDV ArtiSys</option><option value="OFICINA">ArtiSys Oficina</option><option value="NUTRIWAY">NutriWay</option><option value="ALMOXARIFADO">ArtiSys Almoxarifado</option><option value="PETSHOP">PetShop ArtiSys</option><option value="MARKETPDV">MarketPDV</option><option value="POSPDV">POSPDV ArtiSys</option><option value="WPPPROSPECTOR">CRM Prospector</option><option value="LOJA_ROUPAS">Loja Roupas</option></select></label><label class="field">Modalidade<select id="filter-kind"><option value="all">Todas</option><option value="TRIAL">Avaliação</option><option value="COMMERCIAL">Comercial</option></select></label><label class="field">Origem<select id="filter-source"><option value="all">Todas</option><option value="AUTO_SIGNUP">Automática</option><option value="MANUAL">Manual</option><option value="ADMIN_CONVERSION">Conversão administrativa</option></select></label><label class="field">Buscar e-mail<input id="filter-email" type="search" placeholder="cliente@empresa.com" autocomplete="off" maxlength="254"></label></div><p class='hint'>Se o cliente formatou ou reinstalou o computador, use Reativar instalação na licença ativa. O novo código não cancela a licença; os dados locais exigem backup.</p>
+    <h2>Licenças</h2><div class="row"><label class="field">Filtrar por produto<select id="filter-product"><option value="all">Todos os produtos</option><option value="PDV_NEXUS_2">PDV Nexus 2.0</option><option value="PDV">PDV ArtiSys</option><option value="OFICINA">ArtiSys Oficina</option><option value="NUTRIWAY">NutriWay</option><option value="ALMOXARIFADO">ArtiSys Almoxarifado</option><option value="FROTA">ArtiSys Frota</option><option value="PETSHOP">PetShop ArtiSys</option><option value="MARKETPDV">MarketPDV</option><option value="POSPDV">POSPDV ArtiSys</option><option value="WPPPROSPECTOR">CRM Prospector</option><option value="LOJA_ROUPAS">Loja Roupas</option></select></label><label class="field">Modalidade<select id="filter-kind"><option value="all">Todas</option><option value="TRIAL">Avaliação</option><option value="COMMERCIAL">Comercial</option></select></label><label class="field">Origem<select id="filter-source"><option value="all">Todas</option><option value="AUTO_SIGNUP">Automática</option><option value="MANUAL">Manual</option><option value="ADMIN_CONVERSION">Conversão administrativa</option></select></label><label class="field">Buscar e-mail<input id="filter-email" type="search" placeholder="cliente@empresa.com" autocomplete="off" maxlength="254"></label></div><p class='hint'>Se o cliente formatou ou reinstalou o computador, use Reativar instalação na licença ativa. O novo código não cancela a licença; os dados locais exigem backup.</p>
     <div id="list" class="muted">Carregando...</div>
   </div>
   <dialog id="nexus-history-dialog" aria-labelledby="nexus-history-title">
@@ -755,7 +757,7 @@ async function adminRoute(request,env,url){
     const code=randomCode(),createdAt=new Date().toISOString(),codeExpiresAt=new Date(Date.parse(createdAt)+ACTIVATION_TOKEN_TTL_MS).toISOString(),codeDigest=await digestToken({pepper,email,code});
     const provisioned=await store.provisionLicense({email,product,expiresAt,maxDevices,codeDigest,codeExpiresAt,createdAt});
     if(product==='PDV_NEXUS_2')await logNexusLicenseEvent(env,provisioned.licenseId,'COMMERCIAL_ISSUED','admin',{expiresAt});
-     const delivery=['LOJA_ROUPAS','ALMOXARIFADO','NUTRIWAY','PETSHOP','POSPDV','MARKETPDV'].includes(product)
+     const delivery=['LOJA_ROUPAS','ALMOXARIFADO','FROTA','NUTRIWAY','PETSHOP','POSPDV','MARKETPDV'].includes(product)
        ?await deliverCommercialWelcome({email,licenseId:provisioned.licenseId,code,codeExpiresAt,issuedAt:createdAt,product},env)
        :undefined;
      if(['POSPDV','MARKETPDV'].includes(product))await registrarPospdvEmail(store,product,provisioned.licenseId,email,provisioned.accountId,delivery,createdAt);
@@ -777,7 +779,7 @@ async function adminRoute(request,env,url){
     const rotated=await store.rotateActivationTokenForLicense({licenseId:id,codeDigest:await digestToken({pepper,email:license.email,code}),codeExpiresAt,createdAt:now});
     if(rotated&&license.product==='PDV_NEXUS_2')await logNexusLicenseEvent(env,id,'ACTIVATION_CODE_REISSUED','admin',{codeExpiresAt});
     if(!rotated)return json({error:'Licenca ativa nao encontrada para reativacao.'},409);
-    const delivery=['LOJA_ROUPAS','ALMOXARIFADO','NUTRIWAY','PETSHOP','POSPDV','MARKETPDV'].includes(license.product)
+    const delivery=['LOJA_ROUPAS','ALMOXARIFADO','FROTA','NUTRIWAY','PETSHOP','POSPDV','MARKETPDV'].includes(license.product)
        ?await deliverCommercialWelcome({email:license.email,licenseId:id,code,codeExpiresAt,issuedAt:now,product:license.product},env)
        :undefined;
      if(['POSPDV','MARKETPDV'].includes(license.product))await registrarPospdvEmail(store,license.product,id,license.email,license.accountId,delivery,now);
