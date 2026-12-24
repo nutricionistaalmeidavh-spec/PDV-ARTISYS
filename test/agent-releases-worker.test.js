@@ -23,6 +23,7 @@ function scenario(t,{mailUp=true}={}){
  const env={artisys:database(),ACTIVATION_PEPPER:'pepper-de-teste',ADMIN_TOKEN:'admin-de-teste',AGENT_RELEASE_PUBLIC_JWK:publicJwk,
   AGENT_INSTALLER_FETCH:async url=>{
    const [repo,tag,file]=[['OficinaAgricola','v1.0.16','ArtiSys-Oficina-Setup-1.0.16-Windows-x64-Commercial.exe'],
+    ['holerite','v0.5.0','ArtiSys-Holerites-Setup-0.5.0.exe'],['sistema-barbearia','v1.0.0','Nexus-Barber-ArtiSys-Setup-1.0.0.exe'],
     ['WppProspector','v0.1.6','ArtiSys-WppProspector-Setup-0.1.6-x64.exe'],['PDV-ARTISYS','v2.0.23','ArtiSys-PDV-2.0.23-x64-Setup.exe']].find(([name])=>url.includes(name));
    return Response.json({tag_name:tag,assets:[{browser_download_url:'https://github.com/nutricionistaalmeidavh-spec/'+repo+'/releases/download/'+tag+'/'+file}]});
   },
@@ -76,6 +77,30 @@ test('CRM: e-mail próprio, sem pedir senha de administrador, e licença para at
  assert.equal(s.env.artisys.raw.prepare('SELECT max_devices n FROM licenses').get().n,3);
  const response=await handleRequest(new Request(CENTRAL+'/download/wppprospector'),s.env);
  assert.equal(response.status,302);assert.ok(response.headers.get('location').endsWith('/v0.1.6/ArtiSys-WppProspector-Setup-0.1.6-x64.exe'));
+});
+for(const [product,path,file,name] of [['HOLERITE','holerite','/v0.5.0/ArtiSys-Holerites-Setup-0.5.0.exe',/Ponto e Holerite/],['BARBEARIA','barbearia','/v1.0.0/Nexus-Barber-ArtiSys-Setup-1.0.0.exe',/Nexus Barber/]])
+test(product+': agente e painel liberam, o e-mail leva o instalador e o código vale uma vez só',async t=>{
+ const s=scenario(t);
+ assert.equal((await s.call(order({product}))).status,201);
+ assert.match(s.messages[0].subject,name);assert.ok(s.messages[0].text.includes('/download/'+path));
+ const code=codeIn(s.messages[0]);
+ assert.equal((await s.activate('PDV',code)).status,400);
+ const both=await Promise.all([s.activate(product,code),s.activate(product,code)]);
+ assert.deepEqual(both.map(r=>r.status).sort(),[200,400]);
+ const status=await handleRequest(new Request(CENTRAL+'/v1/license/status?installationId=pc-principal-01&product='+product),s.env);
+ assert.deepEqual((({active,product})=>({active,product}))(await status.json()),{active:true,product});
+ const response=await handleRequest(new Request(CENTRAL+'/download/'+path),s.env);
+ assert.equal(response.status,302);assert.ok(response.headers.get('location').endsWith(file));
+ const session=await handleRequest(new Request(CENTRAL+'/v1/admin/session',{method:'POST',body:JSON.stringify({token:'admin-de-teste'})}),s.env);
+ const panel=await handleRequest(new Request(CENTRAL+'/v1/admin/licenses',{method:'POST',headers:{cookie:session.headers.get('set-cookie').split(';')[0]},body:JSON.stringify({email:'painel@example.com',product})}),s.env);
+ assert.equal(panel.status,201);assert.equal((await panel.json()).delivery.status,'sent');
+ assert.equal(s.messages[1].to,'painel@example.com');
+});
+test('NutriWay usa a última versão estável quando nenhuma está fixada',async t=>{
+ const s=scenario(t),urls=[];
+ s.env.NUTRIWAY_RELEASE_FETCH=async url=>{urls.push(url);const name='NutriWay-0.2.2-windows-x64-setup.exe';return Response.json({tag_name:'v0.2.2',assets:[{name,size:1,state:'uploaded',browser_download_url:'https://github.com/nutricionistaalmeidavh-spec/NutriWay/releases/download/v0.2.2/'+name}]})};
+ assert.equal((await s.call(order({product:'NUTRIWAY'}))).status,201);
+ assert.ok(urls[0].endsWith('/releases/latest'));assert.match(s.messages[0].text,/Código de download: /);
 });
 test('a validade segue o anúncio, e pedido sem prazo claro é recusado',async t=>{
  const s=scenario(t),next=new Date(Date.now()+365*864e5).toISOString().slice(0,10);

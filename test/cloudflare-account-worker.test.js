@@ -9,6 +9,7 @@ test('NutriWay central, relay, download e ativação por e-mail',async()=>{
  const {cookie}=await login(handleRequest,e),headers=cookieHeaders(cookie);
  const email='qa@example.invalid',product='NUTRIWAY';
  const issue=()=>handleRequest(request('/v1/admin/licenses',{method:'POST',headers,body:JSON.stringify({email,product})}),e);
+ e.NUTRIWAY_RELEASE_FETCH=async()=>new Response('',{status:404});
  assert.equal((await issue()).status,503);
  e.NUTRIWAY_RELEASE_TAG='v1.0.0';
  const name='NutriWay-1.0.0-windows-x64-setup.exe',asset='https://github.com/nutricionistaalmeidavh-spec/NutriWay/releases/download/v1.0.0/'+name;

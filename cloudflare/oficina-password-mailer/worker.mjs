@@ -9,7 +9,11 @@ const AUTOMATIC={
   PDV:{route:'/welcome-pdv',name:'PDV ArtiSys',download:DOWNLOADS+'pdv'},
   OFICINA:{route:'/welcome-oficina',name:'ArtiSys Oficina',download:DOWNLOADS+'oficina'},
   WPPPROSPECTOR:{route:'/welcome-wppprospector',name:'ArtiSys CRM WhatsApp',download:DOWNLOADS+'wppprospector',
-    steps:['1. Baixe e instale no computador da loja (Windows 10 ou 11).','2. Abra o WppProspector com internet e informe este mesmo e-mail e o código acima.','3. Conecte o WhatsApp da loja seguindo o primeiro acesso guiado. Contatos e conversas ficam no seu computador.','','A licença vale para até 3 computadores. Cada um guarda os próprios dados. Para ativar outro, responda a este e-mail.']}
+    steps:['1. Baixe e instale no computador da loja (Windows 10 ou 11).','2. Abra o WppProspector com internet e informe este mesmo e-mail e o código acima.','3. Conecte o WhatsApp da loja seguindo o primeiro acesso guiado. Contatos e conversas ficam no seu computador.','','A licença vale para até 3 computadores. Cada um guarda os próprios dados. Para ativar outro, responda a este e-mail.']},
+  HOLERITE:{route:'/welcome-holerite',name:'ArtiSys Ponto e Holerite',download:DOWNLOADS+'holerite',
+    steps:['1. Baixe e instale no computador onde a folha será feita (Windows 10 ou 11).','2. Abra o ArtiSys Holerites com internet e informe este mesmo e-mail e o código acima.','3. Cadastre a empresa e os funcionários. Os dados ficam só no seu computador.']},
+  BARBEARIA:{route:'/welcome-barbearia',name:'Nexus Barber ArtiSys',download:DOWNLOADS+'barbearia',
+    steps:['1. Baixe e instale no computador da barbearia (Windows 10 ou 11).','2. Abra o Nexus Barber e crie o usuário administrador e a senha. Eles ficam só no seu computador.','3. No menu, abra Sobre e licença e informe este mesmo e-mail e o código acima, com internet.','4. Cadastre serviços e barbeiros e comece a agendar.']}
 };
 const defaultSteps=name=>[
   '1. Baixe e instale no computador principal.',

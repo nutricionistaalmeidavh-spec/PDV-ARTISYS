@@ -15,7 +15,7 @@ const ADMIN_SESSION_COOKIE='__Host-artisys_admin_session';
 
 function json(payload,status=200){return new Response(JSON.stringify(payload),{status,headers:{'content-type':'application/json; charset=utf-8','cache-control':'no-store'}});}
 function normalizeEmail(value){const email=String(value||'').trim().toLowerCase();return /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)?email:null;}
-function normalizeProduct(value){const product=String(value||'PDV').trim().toUpperCase();return ['PDV','OFICINA','WPPPROSPECTOR','LOJA_ROUPAS','PDV_NEXUS_2','ALMOXARIFADO','FROTA','NUTRIWAY','PETSHOP','POSPDV','MARKETPDV'].includes(product)?product:null;}
+function normalizeProduct(value){const product=String(value||'PDV').trim().toUpperCase();return ['PDV','OFICINA','WPPPROSPECTOR','LOJA_ROUPAS','PDV_NEXUS_2','ALMOXARIFADO','FROTA','NUTRIWAY','PETSHOP','POSPDV','MARKETPDV','HOLERITE','BARBEARIA'].includes(product)?product:null;}
 function normalizeInstallationId(value){const id=String(value||'').trim();return /^[A-Za-z0-9._:-]{8,128}$/.test(id)?id:null;}
 function newId(prefix){return `${prefix}-${crypto.randomUUID()}`;}
 function randomCode(){const bytes=new Uint32Array(1);crypto.getRandomValues(bytes);return String(bytes[0]%1000000).padStart(6,'0');}
@@ -26,9 +26,11 @@ const WELCOME_MARKETPDV_RELAY_URL='https://oficina-mail.artisys.dev/welcome-mark
 const WELCOME_POSPDV_RELAY_URL='https://oficina-mail.artisys.dev/welcome-pospdv';
 const WELCOME_PETSHOP_RELAY_URL='https://oficina-mail.artisys.dev/welcome-petshop';
 const WELCOME_ALMOX_RELAY_URL='https://oficina-mail.artisys.dev/welcome-almoxarifado';
-// Só a liberação automática envia e-mail de PDV, Oficina e CRM; no painel continuam com código copiado à mão.
-const AGENT_WELCOME_URLS={PDV:'https://oficina-mail.artisys.dev/welcome-pdv',OFICINA:'https://oficina-mail.artisys.dev/welcome-oficina',WPPPROSPECTOR:'https://oficina-mail.artisys.dev/welcome-wppprospector'};
-const AGENT_PRODUCTS=['PDV','OFICINA','WPPPROSPECTOR','ALMOXARIFADO','FROTA','PETSHOP','POSPDV','MARKETPDV','LOJA_ROUPAS','NUTRIWAY'];
+// PDV, Oficina e CRM só mandam e-mail na liberação automática; no painel continuam com código copiado à mão.
+const AGENT_WELCOME_URLS={PDV:'https://oficina-mail.artisys.dev/welcome-pdv',OFICINA:'https://oficina-mail.artisys.dev/welcome-oficina',WPPPROSPECTOR:'https://oficina-mail.artisys.dev/welcome-wppprospector',
+  HOLERITE:'https://oficina-mail.artisys.dev/welcome-holerite',BARBEARIA:'https://oficina-mail.artisys.dev/welcome-barbearia'};
+const PANEL_EMAIL_PRODUCTS=['LOJA_ROUPAS','ALMOXARIFADO','FROTA','NUTRIWAY','PETSHOP','POSPDV','MARKETPDV','HOLERITE','BARBEARIA'];
+const AGENT_PRODUCTS=['PDV','OFICINA','WPPPROSPECTOR','ALMOXARIFADO','FROTA','PETSHOP','POSPDV','MARKETPDV','LOJA_ROUPAS','NUTRIWAY','HOLERITE','BARBEARIA'];
 async function signMailRelay(pepper,{email,installationId,code,issuedAt}){
   const enc=new TextEncoder();
   const key=await crypto.subtle.importKey('raw',enc.encode('oficina-mail-relay-v1:'+pepper),
@@ -220,7 +222,7 @@ class D1AccountStore{
     return {accountId:license.accountId,licenseId,email:license.email,product:license.product};
   }
   async listLicenses(){const rows=(await this.db.prepare(`SELECT l.id,a.email_normalized AS email,l.product,l.status,l.created_at,l.expires_at,l.max_devices,l.metadata_json,
-    (SELECT status FROM email_delivery_log e WHERE e.template IN ('petshop-welcome:'||l.id,'pospdv-welcome:'||l.id,'marketpdv-welcome:'||l.id) ORDER BY e.created_at DESC,e.id DESC LIMIT 1) AS petshop_welcome_status,
+    (SELECT status FROM email_delivery_log e WHERE e.template=lower(l.product)||'-welcome:'||l.id ORDER BY e.created_at DESC,e.id DESC LIMIT 1) AS petshop_welcome_status,
     (SELECT COUNT(*) FROM installations i WHERE i.license_id=l.id) AS device_count,
     (SELECT GROUP_CONCAT(installation_id,'|') FROM installations i WHERE i.license_id=l.id) AS device_ids,
     (SELECT installation_id FROM installations i WHERE i.license_id=l.id ORDER BY activated_at ASC LIMIT 1) AS installation_id
@@ -433,13 +435,14 @@ async function verifyActivation(request,env){
   const entitlement=['PDV_NEXUS_2','PETSHOP','POSPDV','MARKETPDV'].includes(product)?await signNexusEntitlement(env,{licenseId:license.id,email,installationId,product,kind:'COMMERCIAL',issuedAt:now,expiresAt:license.expiresAt||null}):undefined;
   const prior=await store.findInstallation(installationId);
   if(prior&&String(prior.product||'PDV')!==product)return json({error:'Instalacao ja vinculada a outro produto.'},409);
-  // Claim the single-use Frota code before persisting the installation.
-  if(product==='FROTA'&&!await store.consumeActivationToken(token.id,now))return json({error:'Código já utilizado ou expirado.'},400);
+  // Claim the single-use code before persisting the installation.
+  const claimFirst=['FROTA','HOLERITE','BARBEARIA'].includes(product);
+  if(claimFirst&&!await store.consumeActivationToken(token.id,now))return json({error:'Código já utilizado ou expirado.'},400);
   const installation={installationId,accountId:token.accountId||license.accountId||null,licenseId:license.id,accountEmail:email,product,status:'ACTIVE',activatedAt:now};
   if(['WPPPROSPECTOR','PETSHOP','POSPDV','MARKETPDV'].includes(product)){
     if(!await store.registerCRMInstallation(installation,product==='WPPPROSPECTOR'?Number(license.maxDevices||3):1))return json({error:'Limite de computadores desta licenca atingido. Desative um dispositivo na Central antes de ativar outro.'},409);
   }else await store.saveInstallation(installation);
-  const consumed=product==='FROTA'||await store.consumeActivationToken(token.id,now);
+  const consumed=claimFirst||await store.consumeActivationToken(token.id,now);
   if(['POSPDV','MARKETPDV'].includes(product)&&consumed!==true)return json({error:'Codigo ja utilizado ou expirado.'},400);
   return json({licenseId:license.id,accountEmail:email,product,expiresAt:license.expiresAt||null,activatedAt:now,...(entitlement?{entitlement}:{})});
 }
@@ -649,7 +652,7 @@ th{font-size:12px;text-transform:uppercase;letter-spacing:.04em;color:#71717a}.m
   <div class="card">
     <h2>Liberar novo acesso</h2>
     <div class="row">
-      <div class="field"><label for="product">Produto</label><select id="product"><option value="PDV">PDV ArtiSys</option><option value="OFICINA">ArtiSys Oficina</option><option value="NUTRIWAY">NutriWay</option><option value="ALMOXARIFADO">ArtiSys Almoxarifado</option><option value="FROTA">ArtiSys Frota</option><option value="PETSHOP">PetShop ArtiSys</option><option value="MARKETPDV">MarketPDV</option><option value="POSPDV">POSPDV ArtiSys</option><option value="WPPPROSPECTOR">ArtiSys CRM WhatsApp Prospector</option><option value="LOJA_ROUPAS">Loja Roupas</option><option value="PDV_NEXUS_2">PDV Nexus 2.0</option></select></div>
+      <div class="field"><label for="product">Produto</label><select id="product"><option value="PDV">PDV ArtiSys</option><option value="OFICINA">ArtiSys Oficina</option><option value="NUTRIWAY">NutriWay</option><option value="ALMOXARIFADO">ArtiSys Almoxarifado</option><option value="FROTA">ArtiSys Frota</option><option value="HOLERITE">Ponto e Holerite</option><option value="BARBEARIA">Nexus Barber (barbearia)</option><option value="PETSHOP">PetShop ArtiSys</option><option value="MARKETPDV">MarketPDV</option><option value="POSPDV">POSPDV ArtiSys</option><option value="WPPPROSPECTOR">ArtiSys CRM WhatsApp Prospector</option><option value="LOJA_ROUPAS">Loja Roupas</option><option value="PDV_NEXUS_2">PDV Nexus 2.0</option></select></div>
       <div class="field"><label for="email">E-mail do cliente</label><input id="email" type="email" autocomplete="email" placeholder="cliente@empresa.com"></div>
       <div class="field"><label for="expires">Validade da licença <span class="hint">(vazio = vitalícia)</span></label><input id="expires" type="date"></div>
        <div class="field" id="crm-device-field" hidden><label for="maxDevices">Computadores por loja (CRM)</label><input id="maxDevices" type="number" min="1" max="20" value="3"></div>
@@ -665,7 +668,7 @@ th{font-size:12px;text-transform:uppercase;letter-spacing:.04em;color:#71717a}.m
   </div>
 
   <div class="card">
-    <h2>Licenças</h2><div class="row"><label class="field">Filtrar por produto<select id="filter-product"><option value="all">Todos os produtos</option><option value="PDV_NEXUS_2">PDV Nexus 2.0</option><option value="PDV">PDV ArtiSys</option><option value="OFICINA">ArtiSys Oficina</option><option value="NUTRIWAY">NutriWay</option><option value="ALMOXARIFADO">ArtiSys Almoxarifado</option><option value="FROTA">ArtiSys Frota</option><option value="PETSHOP">PetShop ArtiSys</option><option value="MARKETPDV">MarketPDV</option><option value="POSPDV">POSPDV ArtiSys</option><option value="WPPPROSPECTOR">CRM Prospector</option><option value="LOJA_ROUPAS">Loja Roupas</option></select></label><label class="field">Modalidade<select id="filter-kind"><option value="all">Todas</option><option value="TRIAL">Avaliação</option><option value="COMMERCIAL">Comercial</option></select></label><label class="field">Origem<select id="filter-source"><option value="all">Todas</option><option value="AUTO_SIGNUP">Automática</option><option value="MANUAL">Manual</option><option value="ADMIN_CONVERSION">Conversão administrativa</option></select></label><label class="field">Buscar e-mail<input id="filter-email" type="search" placeholder="cliente@empresa.com" autocomplete="off" maxlength="254"></label></div><p class='hint'>Se o cliente formatou ou reinstalou o computador, use Reativar instalação na licença ativa. O novo código não cancela a licença; os dados locais exigem backup.</p>
+    <h2>Licenças</h2><div class="row"><label class="field">Filtrar por produto<select id="filter-product"><option value="all">Todos os produtos</option><option value="PDV_NEXUS_2">PDV Nexus 2.0</option><option value="PDV">PDV ArtiSys</option><option value="OFICINA">ArtiSys Oficina</option><option value="NUTRIWAY">NutriWay</option><option value="ALMOXARIFADO">ArtiSys Almoxarifado</option><option value="FROTA">ArtiSys Frota</option><option value="HOLERITE">Ponto e Holerite</option><option value="BARBEARIA">Nexus Barber (barbearia)</option><option value="PETSHOP">PetShop ArtiSys</option><option value="MARKETPDV">MarketPDV</option><option value="POSPDV">POSPDV ArtiSys</option><option value="WPPPROSPECTOR">CRM Prospector</option><option value="LOJA_ROUPAS">Loja Roupas</option></select></label><label class="field">Modalidade<select id="filter-kind"><option value="all">Todas</option><option value="TRIAL">Avaliação</option><option value="COMMERCIAL">Comercial</option></select></label><label class="field">Origem<select id="filter-source"><option value="all">Todas</option><option value="AUTO_SIGNUP">Automática</option><option value="MANUAL">Manual</option><option value="ADMIN_CONVERSION">Conversão administrativa</option></select></label><label class="field">Buscar e-mail<input id="filter-email" type="search" placeholder="cliente@empresa.com" autocomplete="off" maxlength="254"></label></div><p class='hint'>Se o cliente formatou ou reinstalou o computador, use Reativar instalação na licença ativa. O novo código não cancela a licença; os dados locais exigem backup.</p>
     <div id="list" class="muted">Carregando...</div>
   </div>
   <dialog id="nexus-history-dialog" aria-labelledby="nexus-history-title">
@@ -815,14 +818,16 @@ async function adminRoute(request,env,url){
     if(product==='PETSHOP'&&(!await petshopRelease(env)||!petshopPublicKey(env)))return json({error:'Distribuição comercial ou chave de assinatura PetShop ainda indisponível.'},503);
     if(product==='NUTRIWAY'&&!await nutriRelease(env))return json({error:'Instalador comercial NutriWay indisponível.'},503);
     if(['POSPDV','MARKETPDV'].includes(product)&&(!await pospdvRelease(env,product)||!petshopPublicKey(env)))return json({error:'Instalador ou assinatura indisponível.'},503);
+    if(['HOLERITE','BARBEARIA'].includes(product)&&!await latestInstaller(env,product))return json({error:'Instalador indisponível.'},503);
     const code=randomCode(),createdAt=new Date().toISOString(),codeExpiresAt=new Date(Date.parse(createdAt)+ACTIVATION_TOKEN_TTL_MS).toISOString(),codeDigest=await digestToken({pepper,email,code});
     const provisioned=await store.provisionLicense({email,product,expiresAt,maxDevices,codeDigest,codeExpiresAt,createdAt});
     if(product==='PDV_NEXUS_2')await logNexusLicenseEvent(env,provisioned.licenseId,'COMMERCIAL_ISSUED','admin',{expiresAt});
-     const delivery=['LOJA_ROUPAS','ALMOXARIFADO','FROTA','NUTRIWAY','PETSHOP','POSPDV','MARKETPDV'].includes(product)
+     const delivery=PANEL_EMAIL_PRODUCTS.includes(product)
        ?await deliverCommercialWelcome({email,licenseId:provisioned.licenseId,code,codeExpiresAt,issuedAt:createdAt,product},env)
        :undefined;
      if(['POSPDV','MARKETPDV'].includes(product))await registrarPospdvEmail(store,product,provisioned.licenseId,email,provisioned.accountId,delivery,createdAt);
      if(product==='PETSHOP')await registrarPetshopEmail(store,provisioned.licenseId,email,provisioned.accountId,delivery,createdAt);
+     if(['HOLERITE','BARBEARIA'].includes(product))await logWelcome(store,{product,licenseId:provisioned.licenseId,email,accountId:provisioned.accountId,delivery,createdAt});
      return json({...provisioned,email,product,code,codeExpiresAt,expiresAt,maxDevices,...(delivery?{delivery}:{})},201);
   }
 
@@ -840,11 +845,12 @@ async function adminRoute(request,env,url){
     const rotated=await store.rotateActivationTokenForLicense({licenseId:id,codeDigest:await digestToken({pepper,email:license.email,code}),codeExpiresAt,createdAt:now});
     if(rotated&&license.product==='PDV_NEXUS_2')await logNexusLicenseEvent(env,id,'ACTIVATION_CODE_REISSUED','admin',{codeExpiresAt});
     if(!rotated)return json({error:'Licenca ativa nao encontrada para reativacao.'},409);
-    const delivery=['LOJA_ROUPAS','ALMOXARIFADO','FROTA','NUTRIWAY','PETSHOP','POSPDV','MARKETPDV'].includes(license.product)
+    const delivery=PANEL_EMAIL_PRODUCTS.includes(license.product)
        ?await deliverCommercialWelcome({email:license.email,licenseId:id,code,codeExpiresAt,issuedAt:now,product:license.product},env)
        :undefined;
      if(['POSPDV','MARKETPDV'].includes(license.product))await registrarPospdvEmail(store,license.product,id,license.email,license.accountId,delivery,now);
      if(license.product==='PETSHOP')await registrarPetshopEmail(store,id,license.email,license.accountId,delivery,now);
+     if(['HOLERITE','BARBEARIA'].includes(license.product))await logWelcome(store,{product:license.product,licenseId:id,email:license.email,accountId:license.accountId,delivery,createdAt:now});
      return json({...rotated,code,codeExpiresAt,...(delivery?{delivery}:{})},201);
   }
   if(request.method==='DELETE'&&/^\/v1\/admin\/licenses\/[^/]+\/installations\/[^/]+$/.test(url.pathname)){
@@ -1029,11 +1035,13 @@ async function pospdvRelease(env,product='POSPDV'){
     return location.protocol==='https:'&&['release-assets.githubusercontent.com','objects.githubusercontent.com','github-releases.githubusercontent.com'].includes(location.hostname)?expected:null;
   }catch{return null}
 }
-// PDV, Oficina e CRM: sempre o instalador da última versão estável publicada.
+// Sempre o instalador da última versão estável publicada.
 const AGENT_INSTALLERS={
   PDV:{repo:'PDV-ARTISYS',name:version=>'ArtiSys-PDV-'+version+'-x64-Setup.exe'},
   OFICINA:{repo:'OficinaAgricola',name:version=>'ArtiSys-Oficina-Setup-'+version+'-Windows-x64-Commercial.exe'},
-  WPPPROSPECTOR:{repo:'WppProspector',name:version=>'ArtiSys-WppProspector-Setup-'+version+'-x64.exe'}
+  WPPPROSPECTOR:{repo:'WppProspector',name:version=>'ArtiSys-WppProspector-Setup-'+version+'-x64.exe'},
+  HOLERITE:{repo:'holerite',name:version=>'ArtiSys-Holerites-Setup-'+version+'.exe'},
+  BARBEARIA:{repo:'sistema-barbearia',name:version=>'Nexus-Barber-ArtiSys-Setup-'+version+'.exe'}
 };
 async function latestInstaller(env,product){
   const {repo,name}=AGENT_INSTALLERS[product],base='https://github.com/nutricionistaalmeidavh-spec/'+repo+'/releases/';
@@ -1051,6 +1059,7 @@ async function latestInstaller(env,product){
     return location.startsWith(base+'tag/')?installer(location.slice((base+'tag/').length)):null;
   }catch{return null}
 }
+const INSTALLER_ROUTES={'/download/pdv':'PDV','/download/oficina':'OFICINA','/download/wppprospector':'WPPPROSPECTOR','/download/holerite':'HOLERITE','/download/barbearia':'BARBEARIA'};
 async function installerRedirect(env,product){
   const location=await latestInstaller(env,product);
   return location?new Response(null,{status:302,headers:{location,'cache-control':'public, max-age=300','x-content-type-options':'nosniff'}}):json({error:'Instalador indisponível no momento.'},503);
@@ -1065,16 +1074,18 @@ async function nutriTicket(pepper,email,id,expires){
   return id+'.'+expires+'.'+Array.from(new Uint8Array(bytes).slice(0,16),b=>b.toString(16).padStart(2,'0')).join('');
 }
 async function nutriRelease(env){
-  const tag=String(env.NUTRIWAY_RELEASE_TAG||'');
-  if(!/^v?\d+\.\d+\.\d+(?:-rc\.\d+)?$/.test(tag))return null;
+  // Sem versão fixada em NUTRIWAY_RELEASE_TAG, usa a última estável publicada.
+  const pinned=String(env.NUTRIWAY_RELEASE_TAG||''),valid=value=>/^v?\d+\.\d+\.\d+(?:-rc\.\d+)?$/.test(value);
+  if(pinned&&!valid(pinned))return null;
   const repo='nutricionistaalmeidavh-spec/NutriWay';
-  const name='NutriWay-'+tag.replace(/^v/,'')+'-windows-x64-setup.exe';
-  const expected='https://github.com/'+repo+'/releases/download/'+tag+'/'+name;
   try{
-    const r=await (env.NUTRIWAY_RELEASE_FETCH||fetch)('https://api.github.com/repos/'+repo+'/releases/tags/'+tag,{headers:{'user-agent':'ArtiSys-License-Center'},redirect:'error',signal:AbortSignal.timeout(6000)});
+    const r=await (env.NUTRIWAY_RELEASE_FETCH||fetch)('https://api.github.com/repos/'+repo+'/releases/'+(pinned?'tags/'+pinned:'latest'),{headers:{'user-agent':'ArtiSys-License-Center'},redirect:'error',signal:AbortSignal.timeout(6000)});
     if(!r.ok)return null;
-    const release=await r.json();
-    return release.tag_name===tag&&!release.draft&&release.assets?.some(a=>a.name===name&&a.size>0&&a.state==='uploaded'&&a.browser_download_url===expected)?expected:null;
+    const release=await r.json(),tag=String(release.tag_name||'');
+    if(!valid(tag)||(pinned&&tag!==pinned)||(!pinned&&release.prerelease))return null;
+    const name='NutriWay-'+tag.replace(/^v/,'')+'-windows-x64-setup.exe';
+    const expected='https://github.com/'+repo+'/releases/download/'+tag+'/'+name;
+    return !release.draft&&release.assets?.some(a=>a.name===name&&a.size>0&&a.state==='uploaded'&&a.browser_download_url===expected)?expected:null;
   }catch{return null;}
 }
 async function nutriDownload(request,env){
@@ -1097,9 +1108,7 @@ export async function handleRequest(request,env={}){
     const adminResponse=await adminRoute(request,env,url);if(adminResponse)return adminResponse;
     const nexus=await handleNexusTrial(request,env,url,readyStore);if(nexus)return nexus;
     if(url.pathname===AGENT_RELEASE_PATH)return await handleAgentRelease({request,env,json,store:()=>readyStore(env),normalizeEmail,products:AGENT_PRODUCTS,issue:issueForAgent,reissue:reissueForAgent});
-    if((request.method==='GET'||request.method==='HEAD')&&url.pathname==='/download/pdv')return await installerRedirect(env,'PDV');
-    if((request.method==='GET'||request.method==='HEAD')&&url.pathname==='/download/oficina')return await installerRedirect(env,'OFICINA');
-    if((request.method==='GET'||request.method==='HEAD')&&url.pathname==='/download/wppprospector')return await installerRedirect(env,'WPPPROSPECTOR');
+    if((request.method==='GET'||request.method==='HEAD')&&Object.hasOwn(INSTALLER_ROUTES,url.pathname))return await installerRedirect(env,INSTALLER_ROUTES[url.pathname]);
     if(url.pathname==='/download/nutriway')return await nutriDownload(request,env);
     if((request.method==='GET'||request.method==='HEAD')&&url.pathname==='/download/almoxarifado')return await almoxarifadoPublishedAsset(env);
     if((request.method==='GET'||request.method==='HEAD')&&url.pathname==='/manual/almoxarifado.pdf')return await almoxarifadoPublishedAsset(env,{manual:true});
