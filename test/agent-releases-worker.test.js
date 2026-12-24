@@ -102,7 +102,7 @@ test('sem chave, com assinatura errada, corpo alterado ou pedido antigo, nada é
  const unsigned=await handleRequest(new Request(CENTRAL+'/v1/agent/releases',{method:'POST',body:JSON.stringify(order())}),s.env);
  assert.equal(unsigned.status,401);
  s.env.AGENT_RELEASE_PUBLIC_JWK=undefined;
- s.env.AGENT_RELEASE_PUBLIC_JWK=null;
+ s.env.AGENT_RELEASE_PUBLIC_JWK=null; // cai na chave de produção, que não assinou este pedido
  assert.ok([401,503].includes((await s.call(order())).status));
  assert.equal(s.messages.length,0);
  assert.equal(s.env.artisys.raw.prepare("SELECT count(*) n FROM sqlite_master WHERE name='licenses'").get().n,0,'nem chega ao banco');

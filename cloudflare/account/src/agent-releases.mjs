@@ -1,8 +1,8 @@
 // Liberação automática pedida pelo Agente Mercado Livre depois que o comprador informa o e-mail.
 // Os dois Workers ficam em contas Cloudflare diferentes. Por isso não há segredo compartilhado:
 // o agente assina cada pedido com a chave privada dele e aqui só existe a chave PÚBLICA.
-// null mantém a rota desligada.
-export const AGENT_RELEASE_PUBLIC_JWK=null;
+// Trocar por null desliga a rota.
+export const AGENT_RELEASE_PUBLIC_JWK={kty:'EC',crv:'P-256',x:'d5m8uZFjLIJDBFGwgRvUgZQEUHe_VDQMNsOaS5c3hl0',y:'Ix7h1dowyVr2RBFn4w0Gx-OgVbzttAMpciUNaYrIGzw'};
 
 export const AGENT_RELEASE_PATH='/v1/agent/releases';
 const MAX_SKEW_MS=5*60*1000;
