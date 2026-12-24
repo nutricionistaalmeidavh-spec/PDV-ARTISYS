@@ -7,10 +7,17 @@ const DOWNLOADS='https://pdv-artisys.sistema-artisys.workers.dev/download/';
 // Produtos enviados pela liberação automática do Mercado Livre.
 const AUTOMATIC={
   PDV:{route:'/welcome-pdv',name:'PDV ArtiSys',download:DOWNLOADS+'pdv'},
-  OFICINA:{route:'/welcome-oficina',name:'ArtiSys Oficina',download:DOWNLOADS+'oficina'}
+  OFICINA:{route:'/welcome-oficina',name:'ArtiSys Oficina',download:DOWNLOADS+'oficina'},
+  WPPPROSPECTOR:{route:'/welcome-wppprospector',name:'ArtiSys CRM WhatsApp',download:DOWNLOADS+'wppprospector',
+    steps:['1. Baixe e instale no computador da loja (Windows 10 ou 11).','2. Abra o WppProspector com internet e informe este mesmo e-mail e o código acima.','3. Conecte o WhatsApp da loja seguindo o primeiro acesso guiado. Contatos e conversas ficam no seu computador.','','A licença vale para até 3 computadores. Cada um guarda os próprios dados. Para ativar outro, responda a este e-mail.']}
 };
+const defaultSteps=name=>[
+  '1. Baixe e instale no computador principal.',
+  '2. Abra o '+name+' com internet e informe este mesmo e-mail e o código acima.',
+  '3. Crie o usuário administrador e a senha. Eles ficam só no seu computador.'
+];
 const brazilTime=value=>new Intl.DateTimeFormat('pt-BR',{timeZone:'America/Sao_Paulo',day:'2-digit',month:'2-digit',year:'numeric',hour:'2-digit',minute:'2-digit'}).format(new Date(value));
-const automaticWelcome=({name,download},{email,code,codeExpiresAt})=>[
+const automaticWelcome=({name,download,steps=defaultSteps(name)},{email,code,codeExpiresAt})=>[
   'Olá!','',
   'Obrigado por adquirir o '+name+'. Seu acesso está liberado.','',
   'E-mail vinculado: '+email,
@@ -18,9 +25,7 @@ const automaticWelcome=({name,download},{email,code,codeExpiresAt})=>[
   'Use o código até '+brazilTime(codeExpiresAt)+' (horário de Brasília).','',
   'INSTALADOR PARA WINDOWS (64 bits):',download,'',
   'COMO COMEÇAR',
-  '1. Baixe e instale no computador principal.',
-  '2. Abra o '+name+' com internet e informe este mesmo e-mail e o código acima.',
-  '3. Crie o usuário administrador e a senha. Eles ficam só no seu computador.','',
+  ...steps,'',
   'O código é de uso único e vale por 48 horas. Esse prazo é só para ativar, não é a validade da sua licença.',
   'Se o prazo passar, responda a este e-mail e enviamos outro código.','',
   'Guarde este e-mail e não compartilhe o código.','',

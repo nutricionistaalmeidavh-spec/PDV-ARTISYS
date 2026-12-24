@@ -26,9 +26,9 @@ const WELCOME_MARKETPDV_RELAY_URL='https://oficina-mail.artisys.dev/welcome-mark
 const WELCOME_POSPDV_RELAY_URL='https://oficina-mail.artisys.dev/welcome-pospdv';
 const WELCOME_PETSHOP_RELAY_URL='https://oficina-mail.artisys.dev/welcome-petshop';
 const WELCOME_ALMOX_RELAY_URL='https://oficina-mail.artisys.dev/welcome-almoxarifado';
-// Só a liberação automática envia e-mail de PDV e Oficina; no painel continuam com código copiado à mão.
-const AGENT_WELCOME_URLS={PDV:'https://oficina-mail.artisys.dev/welcome-pdv',OFICINA:'https://oficina-mail.artisys.dev/welcome-oficina'};
-const AGENT_PRODUCTS=['PDV','OFICINA','ALMOXARIFADO','FROTA','PETSHOP','POSPDV','MARKETPDV','LOJA_ROUPAS','NUTRIWAY'];
+// Só a liberação automática envia e-mail de PDV, Oficina e CRM; no painel continuam com código copiado à mão.
+const AGENT_WELCOME_URLS={PDV:'https://oficina-mail.artisys.dev/welcome-pdv',OFICINA:'https://oficina-mail.artisys.dev/welcome-oficina',WPPPROSPECTOR:'https://oficina-mail.artisys.dev/welcome-wppprospector'};
+const AGENT_PRODUCTS=['PDV','OFICINA','WPPPROSPECTOR','ALMOXARIFADO','FROTA','PETSHOP','POSPDV','MARKETPDV','LOJA_ROUPAS','NUTRIWAY'];
 async function signMailRelay(pepper,{email,installationId,code,issuedAt}){
   const enc=new TextEncoder();
   const key=await crypto.subtle.importKey('raw',enc.encode('oficina-mail-relay-v1:'+pepper),
@@ -391,7 +391,7 @@ async function issueForAgent({db,env,email,product,expiresAt}){
   const pepper=String(env.ACTIVATION_PEPPER||'').trim();
   if(!pepper||await productUnavailable(env,product))return {error:'product_unavailable'};
   const code=randomCode(),createdAt=new Date().toISOString(),codeExpiresAt=new Date(Date.parse(createdAt)+ACTIVATION_TOKEN_TTL_MS).toISOString();
-  const provisioned=await db.provisionLicense({email,product,expiresAt,maxDevices:null,codeDigest:await digestToken({pepper,email,code}),codeExpiresAt,createdAt,source:'mercado-livre-agent'});
+  const provisioned=await db.provisionLicense({email,product,expiresAt,maxDevices:product==='WPPPROSPECTOR'?3:null,codeDigest:await digestToken({pepper,email,code}),codeExpiresAt,createdAt,source:'mercado-livre-agent'});
   const delivery=await deliverCommercialWelcome({email,licenseId:provisioned.licenseId,code,codeExpiresAt,issuedAt:createdAt,product},env);
   await logWelcome(db,{product,licenseId:provisioned.licenseId,email,accountId:provisioned.accountId,delivery,createdAt});
   return {licenseId:provisioned.licenseId,delivery};
@@ -1029,10 +1029,11 @@ async function pospdvRelease(env,product='POSPDV'){
     return location.protocol==='https:'&&['release-assets.githubusercontent.com','objects.githubusercontent.com','github-releases.githubusercontent.com'].includes(location.hostname)?expected:null;
   }catch{return null}
 }
-// PDV e Oficina: sempre o instalador da última versão estável publicada.
+// PDV, Oficina e CRM: sempre o instalador da última versão estável publicada.
 const AGENT_INSTALLERS={
   PDV:{repo:'PDV-ARTISYS',name:version=>'ArtiSys-PDV-'+version+'-x64-Setup.exe'},
-  OFICINA:{repo:'OficinaAgricola',name:version=>'ArtiSys-Oficina-Setup-'+version+'-Windows-x64-Commercial.exe'}
+  OFICINA:{repo:'OficinaAgricola',name:version=>'ArtiSys-Oficina-Setup-'+version+'-Windows-x64-Commercial.exe'},
+  WPPPROSPECTOR:{repo:'WppProspector',name:version=>'ArtiSys-WppProspector-Setup-'+version+'-x64.exe'}
 };
 async function latestInstaller(env,product){
   const {repo,name}=AGENT_INSTALLERS[product],base='https://github.com/nutricionistaalmeidavh-spec/'+repo+'/releases/';
@@ -1098,6 +1099,7 @@ export async function handleRequest(request,env={}){
     if(url.pathname===AGENT_RELEASE_PATH)return await handleAgentRelease({request,env,json,store:()=>readyStore(env),normalizeEmail,products:AGENT_PRODUCTS,issue:issueForAgent,reissue:reissueForAgent});
     if((request.method==='GET'||request.method==='HEAD')&&url.pathname==='/download/pdv')return await installerRedirect(env,'PDV');
     if((request.method==='GET'||request.method==='HEAD')&&url.pathname==='/download/oficina')return await installerRedirect(env,'OFICINA');
+    if((request.method==='GET'||request.method==='HEAD')&&url.pathname==='/download/wppprospector')return await installerRedirect(env,'WPPPROSPECTOR');
     if(url.pathname==='/download/nutriway')return await nutriDownload(request,env);
     if((request.method==='GET'||request.method==='HEAD')&&url.pathname==='/download/almoxarifado')return await almoxarifadoPublishedAsset(env);
     if((request.method==='GET'||request.method==='HEAD')&&url.pathname==='/manual/almoxarifado.pdf')return await almoxarifadoPublishedAsset(env,{manual:true});
