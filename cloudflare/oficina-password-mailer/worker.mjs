@@ -3,6 +3,29 @@
 const AUTH_URL='https://pdv-artisys.sistema-artisys.workers.dev/v1/password-recovery/relay-authorize';
 const WELCOME_AUTH_URL='https://pdv-artisys.sistema-artisys.workers.dev/v1/license-welcome/relay-authorize';
 const FROM='contato@artisys.dev';
+const DOWNLOADS='https://pdv-artisys.sistema-artisys.workers.dev/download/';
+// Produtos enviados pela liberação automática do Mercado Livre.
+const AUTOMATIC={
+  PDV:{route:'/welcome-pdv',name:'PDV ArtiSys',download:DOWNLOADS+'pdv'},
+  OFICINA:{route:'/welcome-oficina',name:'ArtiSys Oficina',download:DOWNLOADS+'oficina'}
+};
+const brazilTime=value=>new Intl.DateTimeFormat('pt-BR',{timeZone:'America/Sao_Paulo',day:'2-digit',month:'2-digit',year:'numeric',hour:'2-digit',minute:'2-digit'}).format(new Date(value));
+const automaticWelcome=({name,download},{email,code,codeExpiresAt})=>[
+  'Olá!','',
+  'Obrigado por adquirir o '+name+'. Seu acesso está liberado.','',
+  'E-mail vinculado: '+email,
+  'Código de ativação: '+code,
+  'Use o código até '+brazilTime(codeExpiresAt)+' (horário de Brasília).','',
+  'INSTALADOR PARA WINDOWS (64 bits):',download,'',
+  'COMO COMEÇAR',
+  '1. Baixe e instale no computador principal.',
+  '2. Abra o '+name+' com internet e informe este mesmo e-mail e o código acima.',
+  '3. Crie o usuário administrador e a senha. Eles ficam só no seu computador.','',
+  'O código é de uso único e vale por 48 horas. Esse prazo é só para ativar, não é a validade da sua licença.',
+  'Se o prazo passar, responda a este e-mail e enviamos outro código.','',
+  'Guarde este e-mail e não compartilhe o código.','',
+  'Equipe ArtiSys'
+].join('\n');
 const headers={'content-type':'application/json; charset=utf-8','cache-control':'no-store','x-content-type-options':'nosniff'};
 const json=(data,status=200)=>new Response(JSON.stringify(data),{status,headers});
 export default {async fetch(request,env){
@@ -53,7 +76,7 @@ export default {async fetch(request,env){
       return json({accepted:true},202);
     }catch{return json({error:'Delivery unavailable'},503)}
   }
-  if(['/welcome-frota','/welcome','/welcome-nutriway','/welcome-almoxarifado','/welcome-petshop','/welcome-pospdv','/welcome-marketpdv'].includes(url.pathname)){
+  if(['/welcome-frota','/welcome','/welcome-nutriway','/welcome-almoxarifado','/welcome-petshop','/welcome-pospdv','/welcome-marketpdv',...Object.values(AUTOMATIC).map(item=>item.route)].includes(url.pathname)){
     if(request.method!=='POST')return json({error:'Method not allowed'},405);
     if(!String(request.headers.get('content-type')||'').startsWith('application/json'))
       return json({error:'Invalid content type'},415);
@@ -62,8 +85,8 @@ export default {async fetch(request,env){
     const {email,licenseId,code,codeExpiresAt,issuedAt,signature}=payload||{};
     // Sem campo 'product' mantém a compatibilidade dos tickets existentes da Loja Roupas.
     const product=payload?.product==null?'LOJA_ROUPAS':String(payload.product);
-    if(!['FROTA','LOJA_ROUPAS','NUTRIWAY','ALMOXARIFADO','PETSHOP','POSPDV','MARKETPDV'].includes(product))return json({error:'Unsupported product'},400);
-    if(url.pathname!==({FROTA:'/welcome-frota',NUTRIWAY:'/welcome-nutriway',LOJA_ROUPAS:'/welcome',ALMOXARIFADO:'/welcome-almoxarifado',PETSHOP:'/welcome-petshop',POSPDV:'/welcome-pospdv',MARKETPDV:'/welcome-marketpdv'}[product]))return json({error:'Incorrect welcome route for product'},400);
+    if(!['FROTA','LOJA_ROUPAS','NUTRIWAY','ALMOXARIFADO','PETSHOP','POSPDV','MARKETPDV',...Object.keys(AUTOMATIC)].includes(product))return json({error:'Unsupported product'},400);
+    if(url.pathname!==(AUTOMATIC[product]?.route||{FROTA:'/welcome-frota',NUTRIWAY:'/welcome-nutriway',LOJA_ROUPAS:'/welcome',ALMOXARIFADO:'/welcome-almoxarifado',PETSHOP:'/welcome-petshop',POSPDV:'/welcome-pospdv',MARKETPDV:'/welcome-marketpdv'}[product]))return json({error:'Incorrect welcome route for product'},400);
     if(typeof email!=='string'||email.length>254||!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)||
        typeof licenseId!=='string'||!/^[A-Za-z0-9_-]{3,128}$/.test(licenseId)||
        !/^[0-9]{6}$/.test(String(code||''))||!/^[a-f0-9]{64}$/i.test(String(signature||''))||
@@ -81,10 +104,10 @@ export default {async fetch(request,env){
          (authorization.product&&authorization.product!==product))
         return json({error:'Authorization rejected'},403);
       if(product==='NUTRIWAY'&&!authorization.downloadCode)return json({error:'Download unavailable'},503);
-      const subject=product==='FROTA'?'ArtiSys Frota | Ativação':product==='NUTRIWAY'?'NutriWay | Download, instalação e ativação':product==='MARKETPDV'?'MarketPDV | Instalação e ativação':product==='POSPDV'?'POSPDV ArtiSys | Instalação e ativação':product==='PETSHOP'?'PetShop ArtiSys | Instalação, licença e manual':product==='ALMOXARIFADO'
+      const subject=AUTOMATIC[product]?AUTOMATIC[product].name+' | Instalação e código de ativação':product==='FROTA'?'ArtiSys Frota | Ativação':product==='NUTRIWAY'?'NutriWay | Download, instalação e ativação':product==='MARKETPDV'?'MarketPDV | Instalação e ativação':product==='POSPDV'?'POSPDV ArtiSys | Instalação e ativação':product==='PETSHOP'?'PetShop ArtiSys | Instalação, licença e manual':product==='ALMOXARIFADO'
         ?'ArtiSys Almoxarifado | Instalação, licença e manual'
         :'Loja Roupas ArtiSys | Instalação, licença e manual';
-      const text=product==='FROTA'?[
+      const text=AUTOMATIC[product]?automaticWelcome(AUTOMATIC[product],{email,code,codeExpiresAt}):product==='FROTA'?[
         'Olá! Sua licença do ArtiSys Frota está liberada.','',
         'Abra a edição comercial no computador principal, conecte-se à internet e informe os dados abaixo.',
         'E-mail: '+email,'Código de ativação: '+code,

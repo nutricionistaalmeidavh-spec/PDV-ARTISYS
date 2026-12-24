@@ -85,6 +85,14 @@ As APIs administrativas de licença exigem uma sessão válida.
 - `POST /v1/password-recovery/request`
 - `POST /v1/password-recovery/verify`
 
+## Liberação automática pelo Mercado Livre
+
+- `POST /v1/agent/releases` recebe do Agente Mercado Livre `{orderRef, product, email, expiresOn | lifetime}` e libera **uma** licença por pedido. Repetir a chamada devolve o mesmo resultado; se o e-mail tinha falhado, gera outro código e reenvia.
+- O pedido vem assinado (ECDSA P-256). Aqui fica só a chave pública, em `src/agent-releases.mjs`; com `null` a rota responde 503. Não há segredo para configurar nesta conta.
+- Cliente com licença ativa do mesmo produto recebe 409 e nada muda. O código de ativação vai apenas no e-mail.
+- PDV ArtiSys e Oficina recebem e-mail neste fluxo. No painel, a liberação manual dos dois continua exibindo o código para copiar.
+- `GET /download/pdv` e `GET /download/oficina` apontam para o instalador da última versão estável.
+
 ## D1
 
 O Worker aceita os dois nomes de binding:
