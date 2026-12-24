@@ -107,3 +107,12 @@ test('sem chave, com assinatura errada, corpo alterado ou pedido antigo, nada é
  assert.equal(s.messages.length,0);
  assert.equal(s.env.artisys.raw.prepare("SELECT count(*) n FROM sqlite_master WHERE name='licenses'").get().n,0,'nem chega ao banco');
 });
+test('sem instalador comercial publicado, não emite licença nem manda link quebrado',async t=>{
+ const s=scenario(t),release=name=>async()=>Response.json({tag_name:'v1.0.6',assets:[{name,browser_download_url:'https://github.com/nutricionistaalmeidavh-spec/Almoxarifado/releases/download/v1.0.6/'+name}]});
+ s.env.ALMOX_RELEASE_FETCH=release('ArtiSys-Almoxarifado-Setup-1.0.6.exe');
+ const refused=await s.call(order({product:'ALMOXARIFADO'}));
+ assert.equal(refused.status,503);assert.equal(refused.body.error,'product_unavailable');
+ assert.equal(s.licenses().length,0);assert.equal(s.messages.length,0);
+ s.env.ALMOX_RELEASE_FETCH=release('ArtiSys-Almoxarifado-Setup-1.0.6-Commercial.exe');
+ assert.equal((await s.call(order({product:'ALMOXARIFADO'}))).status,201);
+});

@@ -379,6 +379,9 @@ async function productUnavailable(env,product){
   if(product==='NUTRIWAY')return !await nutriRelease(env);
   if(['POSPDV','MARKETPDV'].includes(product))return !await pospdvRelease(env,product)||!petshopPublicKey(env);
   if(AGENT_WELCOME_URLS[product])return !await latestInstaller(env,product);
+  // O e-mail destes dois leva instalador e manual: sem a edição comercial publicada, o link chegaria quebrado.
+  if(product==='ALMOXARIFADO')return (await almoxarifadoPublishedAsset(env)).status!==302;
+  if(product==='LOJA_ROUPAS')return (await lojaRoupasPublishedAsset(env,'installer')).status!==302;
   return false;
 }
 async function logWelcome(db,{product,licenseId,email,accountId,delivery,createdAt}){
