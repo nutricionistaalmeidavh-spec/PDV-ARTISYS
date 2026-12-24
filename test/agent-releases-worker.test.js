@@ -22,8 +22,8 @@ function scenario(t,{mailUp=true}={}){
  const messages=[],state={mailUp},original=globalThis.fetch;
  const env={artisys:database(),ACTIVATION_PEPPER:'pepper-de-teste',ADMIN_TOKEN:'admin-de-teste',AGENT_RELEASE_PUBLIC_JWK:publicJwk,
   AGENT_INSTALLER_FETCH:async url=>{
-   const oficina=url.includes('OficinaAgricola'),tag=oficina?'v1.0.16':'v2.0.23',repo=oficina?'OficinaAgricola':'PDV-ARTISYS';
-   const file=oficina?'ArtiSys-Oficina-Setup-1.0.16-Windows-x64-Commercial.exe':'ArtiSys-PDV-2.0.23-x64-Setup.exe';
+   const [repo,tag,file]=[['OficinaAgricola','v1.0.16','ArtiSys-Oficina-Setup-1.0.16-Windows-x64-Commercial.exe'],
+    ['WppProspector','v0.1.6','ArtiSys-WppProspector-Setup-0.1.6-x64.exe'],['PDV-ARTISYS','v2.0.23','ArtiSys-PDV-2.0.23-x64-Setup.exe']].find(([name])=>url.includes(name));
    return Response.json({tag_name:tag,assets:[{browser_download_url:'https://github.com/nutricionistaalmeidavh-spec/'+repo+'/releases/download/'+tag+'/'+file}]});
   },
   MAIL_RELAY_FETCH:async(url,options)=>state.mailUp
@@ -64,6 +64,18 @@ test('Oficina tem e-mail próprio e os downloads apontam para a última versão'
   const response=await handleRequest(new Request(CENTRAL+'/download/'+path),s.env);
   assert.equal(response.status,302);assert.ok(response.headers.get('location').endsWith('/'+file));
  }
+});
+test('CRM: e-mail próprio, sem pedir senha de administrador, e licença para até 3 computadores',async t=>{
+ const s=scenario(t);
+ assert.equal((await s.call(order({product:'WPPPROSPECTOR'}))).status,201);
+ const {text,subject}=s.messages[0];
+ assert.match(subject,/ArtiSys CRM WhatsApp/);assert.match(text,/\/download\/wppprospector/);assert.match(text,/até 3 computadores/);
+ assert.doesNotMatch(text,/usuário administrador/);
+ assert.equal((await s.activate('PDV',codeIn(s.messages[0]))).status,400);
+ assert.equal((await s.activate('WPPPROSPECTOR',codeIn(s.messages[0]))).status,200);
+ assert.equal(s.env.artisys.raw.prepare('SELECT max_devices n FROM licenses').get().n,3);
+ const response=await handleRequest(new Request(CENTRAL+'/download/wppprospector'),s.env);
+ assert.equal(response.status,302);assert.ok(response.headers.get('location').endsWith('/v0.1.6/ArtiSys-WppProspector-Setup-0.1.6-x64.exe'));
 });
 test('a validade segue o anúncio, e pedido sem prazo claro é recusado',async t=>{
  const s=scenario(t),next=new Date(Date.now()+365*864e5).toISOString().slice(0,10);
