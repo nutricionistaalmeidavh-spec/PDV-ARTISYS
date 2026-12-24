@@ -1,0 +1,118 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {DatabaseSync} from 'node:sqlite';
+import mailer from '../cloudflare/oficina-password-mailer/worker.mjs';
+import {handleRequest} from '../cloudflare/account/src/worker.mjs';
+
+const CENTRAL='https://pdv-artisys.sistema-artisys.workers.dev',EMAIL='cliente@example.com';
+const keys=await crypto.subtle.generateKey({name:'ECDSA',namedCurve:'P-256'},true,['sign','verify']);
+const publicJwk=await crypto.subtle.exportKey('jwk',keys.publicKey);
+function database(){
+ const db=new DatabaseSync(':memory:');
+ const statement=(sql,args=[])=>({
+  bind:(...values)=>statement(sql,values.map(value=>value===undefined?null:value)),
+  first:async()=>db.prepare(sql).get(...args)||null,
+  all:async()=>({results:db.prepare(sql).all(...args)}),
+  run:async()=>({meta:{changes:db.prepare(sql).run(...args).changes}})
+ });
+ return {raw:db,prepare:sql=>statement(sql),batch:list=>Promise.all(list.map(item=>item.run()))};
+}
+/** Central, serviço de e-mail e GitHub simulados: nada sai da máquina. */
+function scenario(t,{mailUp=true}={}){
+ const messages=[],state={mailUp},original=globalThis.fetch;
+ const env={artisys:database(),ACTIVATION_PEPPER:'pepper-de-teste',ADMIN_TOKEN:'admin-de-teste',AGENT_RELEASE_PUBLIC_JWK:publicJwk,
+  AGENT_INSTALLER_FETCH:async url=>{
+   const oficina=url.includes('OficinaAgricola'),tag=oficina?'v1.0.16':'v2.0.23',repo=oficina?'OficinaAgricola':'PDV-ARTISYS';
+   const file=oficina?'ArtiSys-Oficina-Setup-1.0.16-Windows-x64-Commercial.exe':'ArtiSys-PDV-2.0.23-x64-Setup.exe';
+   return Response.json({tag_name:tag,assets:[{browser_download_url:'https://github.com/nutricionistaalmeidavh-spec/'+repo+'/releases/download/'+tag+'/'+file}]});
+  },
+  MAIL_RELAY_FETCH:async(url,options)=>state.mailUp
+   ?mailer.fetch(new Request(url,options),{EMAIL:{send:async message=>messages.push(message)}})
+   :new Response('{}',{status:503})};
+ globalThis.fetch=async(url,options)=>handleRequest(new Request(url,options),env);
+ t.after(()=>{globalThis.fetch=original});
+ const call=async(body,{timestamp=String(Date.now()),tamper=''}={})=>{
+  const raw=JSON.stringify(body),signed=await crypto.subtle.sign({name:'ECDSA',hash:'SHA-256'},keys.privateKey,new TextEncoder().encode(timestamp+'.'+raw));
+  const response=await handleRequest(new Request(CENTRAL+'/v1/agent/releases',{method:'POST',headers:{'x-artisys-timestamp':timestamp,'x-artisys-signature':Buffer.from(signed).toString('base64url')},body:raw+tamper}),env);
+  return {status:response.status,body:await response.json()};
+ };
+ const licenses=()=>env.artisys.raw.prepare('SELECT product,status,expires_at,metadata_json FROM licenses').all();
+ const activate=(product,code)=>handleRequest(new Request(CENTRAL+'/v1/activation/verify',{method:'POST',body:JSON.stringify({product,email:EMAIL,code,installationId:'pc-principal-01'})}),env);
+ return {env,state,messages,call,licenses,activate};
+}
+const order=(extra={})=>({orderRef:'ml-2000020132924052',product:'PDV',email:EMAIL,lifetime:true,...extra});
+const codeIn=message=>message.text.match(/Código de ativação: (\d{6})/)[1];
+
+test('PDV: libera, manda o e-mail com instalador e o código ativa de verdade',async t=>{
+ const s=scenario(t),result=await s.call(order());
+ assert.equal(result.status,201);
+ assert.equal(result.body.delivery.status,'sent');
+ assert.equal(s.messages[0].to,EMAIL);
+ assert.match(s.messages[0].subject,/PDV ArtiSys/);
+ assert.match(s.messages[0].text,/\/download\/pdv/);
+ const code=codeIn(s.messages[0]);
+ assert.ok(!JSON.stringify(result.body).includes(code),'o código não volta na resposta');
+ assert.equal((await s.activate('OFICINA',code)).status,400);
+ assert.equal((await s.activate('PDV',code)).status,200);
+ assert.match(s.licenses()[0].metadata_json,/mercado-livre-agent/);
+});
+test('Oficina tem e-mail próprio e os downloads apontam para a última versão',async t=>{
+ const s=scenario(t);
+ assert.equal((await s.call(order({product:'OFICINA'}))).status,201);
+ assert.match(s.messages[0].text,/ArtiSys Oficina[\s\S]*\/download\/oficina/);
+ for(const [path,file] of [['pdv','ArtiSys-PDV-2.0.23-x64-Setup.exe'],['oficina','ArtiSys-Oficina-Setup-1.0.16-Windows-x64-Commercial.exe']]){
+  const response=await handleRequest(new Request(CENTRAL+'/download/'+path),s.env);
+  assert.equal(response.status,302);assert.ok(response.headers.get('location').endsWith('/'+file));
+ }
+});
+test('a validade segue o anúncio, e pedido sem prazo claro é recusado',async t=>{
+ const s=scenario(t),next=new Date(Date.now()+365*864e5).toISOString().slice(0,10);
+ const yearly=await s.call(order({lifetime:undefined,expiresOn:next}));
+ assert.equal(yearly.body.expiresAt,next+'T23:59:59.999Z');
+ for(const bad of [{lifetime:undefined},{lifetime:undefined,expiresOn:'2020-01-01'},{expiresOn:next},{product:'NUTRIDESK'},{email:'sem-arroba'},{orderRef:'x'}])
+  assert.equal((await s.call(order({orderRef:'ml-1000001',...bad}))).status,400,JSON.stringify(bad));
+ assert.equal(s.licenses().length,1);
+});
+test('repetir o mesmo pedido não cria outra licença nem outro e-mail',async t=>{
+ const s=scenario(t);
+ const results=await Promise.all([s.call(order()),s.call(order()),s.call(order())]);
+ assert.equal(results.filter(r=>r.status===201).length,1);
+ assert.equal((await s.call(order())).body.repeated,true);
+ assert.equal((await s.call(order({email:'outro@example.com'}))).status,409);
+ assert.equal(s.licenses().length,1);assert.equal(s.messages.length,1);
+});
+test('e-mail que falhou é reenviado com código novo na mesma licença',async t=>{
+ const s=scenario(t,{mailUp:false});
+ assert.equal((await s.call(order())).body.delivery.status,'failed');
+ s.state.mailUp=true;
+ assert.equal((await s.call(order())).body.delivery.status,'sent');
+ assert.equal(s.licenses().length,1);
+ assert.equal((await s.activate('PDV',codeIn(s.messages[0]))).status,200);
+});
+test('cliente que já tem licença ativa não perde a atual',async t=>{
+ const s=scenario(t);await s.call(order());
+ const again=await s.call(order({orderRef:'ml-3000003'}));
+ assert.equal(again.status,409);assert.equal(again.body.error,'active_license_exists');
+ assert.deepEqual(s.licenses().map(l=>l.status),['ACTIVE']);
+});
+test('sem chave, com assinatura errada, corpo alterado ou pedido antigo, nada é liberado',async t=>{
+ const s=scenario(t);
+ assert.equal((await s.call(order(),{tamper:' '})).status,401);
+ assert.equal((await s.call(order(),{timestamp:String(Date.now()-6*60*1000)})).status,401);
+ const unsigned=await handleRequest(new Request(CENTRAL+'/v1/agent/releases',{method:'POST',body:JSON.stringify(order())}),s.env);
+ assert.equal(unsigned.status,401);
+ s.env.AGENT_RELEASE_PUBLIC_JWK=undefined;
+ s.env.AGENT_RELEASE_PUBLIC_JWK=null; // cai na chave de produção, que não assinou este pedido
+ assert.ok([401,503].includes((await s.call(order())).status));
+ assert.equal(s.messages.length,0);
+ assert.equal(s.env.artisys.raw.prepare("SELECT count(*) n FROM sqlite_master WHERE name='licenses'").get().n,0,'nem chega ao banco');
+});
+test('sem instalador comercial publicado, não emite licença nem manda link quebrado',async t=>{
+ const s=scenario(t),release=name=>async()=>Response.json({tag_name:'v1.0.6',assets:[{name,browser_download_url:'https://github.com/nutricionistaalmeidavh-spec/Almoxarifado/releases/download/v1.0.6/'+name}]});
+ s.env.ALMOX_RELEASE_FETCH=release('ArtiSys-Almoxarifado-Setup-1.0.6.exe');
+ const refused=await s.call(order({product:'ALMOXARIFADO'}));
+ assert.equal(refused.status,503);assert.equal(refused.body.error,'product_unavailable');
+ assert.equal(s.licenses().length,0);assert.equal(s.messages.length,0);
+ s.env.ALMOX_RELEASE_FETCH=release('ArtiSys-Almoxarifado-Setup-1.0.6-Commercial.exe');
+ assert.equal((await s.call(order({product:'ALMOXARIFADO'}))).status,201);
+});

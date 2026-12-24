@@ -224,7 +224,7 @@ test('D1 schema bootstrap executes each DDL statement individually',async()=>{
   await new D1AccountStore(db).ensureSchema();
   assert.ok(prepared.some(sql=>/^CREATE TABLE IF NOT EXISTS accounts/i.test(sql)));
   assert.ok(prepared.some(sql=>/^CREATE INDEX IF NOT EXISTS idx_licenses_account_status/i.test(sql)));
-  assert.equal(prepared.filter(sql=>/^CREATE TABLE/i.test(sql)).length,6);
+  assert.equal(prepared.filter(sql=>/^CREATE TABLE/i.test(sql)).length,7);
   assert.equal(prepared.filter(sql=>/^CREATE INDEX/i.test(sql)).length,9);
 });
 

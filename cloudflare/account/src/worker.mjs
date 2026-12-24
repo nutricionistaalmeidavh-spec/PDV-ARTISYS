@@ -3,6 +3,7 @@ import {handleAnnouncements} from './announcements.mjs';
 import {passkeyRoute,passkeyConfig} from './admin-passkeys.mjs';
 import {passkeyAdminMarkup,passkeyLoginMarkup,passkeyScript} from './admin-passkey-ui.mjs';
 import {handleNexusTrial,signNexusEntitlement,logNexusLicenseEvent,nexusLicenseDashboard,nexusLicenseHistory,resendNexusWelcome} from './nexus-trial.mjs';
+import {handleAgentRelease,AGENT_RELEASE_PATH} from './agent-releases.mjs';
 const ACTIVATION_TOKEN_TTL_MS=48*60*60*1000;
 const RECOVERY_TTL_MS=15*60*1000;
 const OFICINA_RECOVERY_TTL_MS=48*60*60*1000;
@@ -25,6 +26,9 @@ const WELCOME_MARKETPDV_RELAY_URL='https://oficina-mail.artisys.dev/welcome-mark
 const WELCOME_POSPDV_RELAY_URL='https://oficina-mail.artisys.dev/welcome-pospdv';
 const WELCOME_PETSHOP_RELAY_URL='https://oficina-mail.artisys.dev/welcome-petshop';
 const WELCOME_ALMOX_RELAY_URL='https://oficina-mail.artisys.dev/welcome-almoxarifado';
+// Só a liberação automática envia e-mail de PDV e Oficina; no painel continuam com código copiado à mão.
+const AGENT_WELCOME_URLS={PDV:'https://oficina-mail.artisys.dev/welcome-pdv',OFICINA:'https://oficina-mail.artisys.dev/welcome-oficina'};
+const AGENT_PRODUCTS=['PDV','OFICINA','ALMOXARIFADO','FROTA','PETSHOP','POSPDV','MARKETPDV','LOJA_ROUPAS','NUTRIWAY'];
 async function signMailRelay(pepper,{email,installationId,code,issuedAt}){
   const enc=new TextEncoder();
   const key=await crypto.subtle.importKey('raw',enc.encode('oficina-mail-relay-v1:'+pepper),
@@ -36,9 +40,9 @@ async function signWelcome(pepper,{email,licenseId,code,codeExpiresAt,issuedAt,p
   const enc=new TextEncoder();
   // Preserva o ticket assinado das mensagens Loja Roupas que já foram emitidas.
   const almox=product==='ALMOXARIFADO',petshop=product==='PETSHOP',pospdv=product==='POSPDV';
-  const key=await crypto.subtle.importKey('raw',enc.encode((product==='FROTA'?'frota-welcome-v1:':product==='NUTRIWAY'?'nutriway-welcome-v1:':product==='MARKETPDV'?'marketpdv-welcome-v1:':pospdv?'pospdv-welcome-v1:':petshop?'petshop-welcome-v1:':almox?'almoxarifado-welcome-v1:':'loja-roupas-welcome-v1:')+pepper),
+  const key=await crypto.subtle.importKey('raw',enc.encode((AGENT_WELCOME_URLS[product]?product.toLowerCase()+'-welcome-v1:':product==='FROTA'?'frota-welcome-v1:':product==='NUTRIWAY'?'nutriway-welcome-v1:':product==='MARKETPDV'?'marketpdv-welcome-v1:':pospdv?'pospdv-welcome-v1:':petshop?'petshop-welcome-v1:':almox?'almoxarifado-welcome-v1:':'loja-roupas-welcome-v1:')+pepper),
     {name:'HMAC',hash:'SHA-256'},false,['sign']);
-  const signedFields=product==='FROTA'||product==='NUTRIWAY'||almox||petshop||pospdv||product==='MARKETPDV'?[email,licenseId,code,codeExpiresAt,issuedAt,product]:
+  const signedFields=AGENT_WELCOME_URLS[product]||product==='FROTA'||product==='NUTRIWAY'||almox||petshop||pospdv||product==='MARKETPDV'?[email,licenseId,code,codeExpiresAt,issuedAt,product]:
     [email,licenseId,code,codeExpiresAt,issuedAt];
   const sig=await crypto.subtle.sign('HMAC',key,enc.encode(JSON.stringify(signedFields)));
   return Array.from(new Uint8Array(sig),x=>x.toString(16).padStart(2,'0')).join('');
@@ -107,6 +111,16 @@ class D1AccountStore{
       created_at TEXT NOT NULL,
       FOREIGN KEY(account_id) REFERENCES accounts(id)
     );
+    CREATE TABLE IF NOT EXISTS agent_releases (
+      order_ref TEXT PRIMARY KEY,
+      email TEXT NOT NULL,
+      product TEXT NOT NULL,
+      license_id TEXT,
+      expires_at TEXT,
+      delivery_status TEXT,
+      created_at TEXT NOT NULL,
+      updated_at TEXT NOT NULL
+    );
     CREATE TABLE IF NOT EXISTS admin_sessions (
       token_digest TEXT PRIMARY KEY,
       created_at TEXT NOT NULL,
@@ -166,16 +180,30 @@ class D1AccountStore{
     return row?{id:row.id,accountId:row.account_id,licenseId:row.license_id,installationId:row.installation_id,email:row.email,tokenDigest:row.token_digest,attempts:Number(row.attempts||0),expiresAt:row.expires_at,usedAt:row.used_at}:null;
   }
   async incrementActivationAttempts(id){await this.db.prepare('UPDATE activation_tokens SET attempts=attempts+1 WHERE id=? AND used_at IS NULL').bind(id).run();}
-  async provisionLicense({email,product='PDV',expiresAt=null,maxDevices=null,codeDigest,codeExpiresAt,createdAt}){
+  async provisionLicense({email,product='PDV',expiresAt=null,maxDevices=null,codeDigest,codeExpiresAt,createdAt,source='admin-panel'}){
     let account=await this.findAccount(email);
     if(!account){account={id:newId('account'),email};await this.db.prepare('INSERT INTO accounts(id,email_normalized,created_at) VALUES(?,?,?)').bind(account.id,email,createdAt).run();}
     await this.db.prepare("UPDATE licenses SET status='CANCELLED' WHERE account_id=? AND product=? AND status='ACTIVE'").bind(account.id,product).run();
     const licenseId=newId('license');
-    await this.db.prepare(`INSERT INTO licenses(id,account_id,product,status,created_at,expires_at,max_devices,metadata_json) VALUES(?,?,?,'ACTIVE',?,?,?,?)`).bind(licenseId,account.id,product,createdAt,expiresAt,maxDevices,JSON.stringify({source:'admin-panel'})).run();
+    await this.db.prepare(`INSERT INTO licenses(id,account_id,product,status,created_at,expires_at,max_devices,metadata_json) VALUES(?,?,?,'ACTIVE',?,?,?,?)`).bind(licenseId,account.id,product,createdAt,expiresAt,maxDevices,JSON.stringify({source})).run();
     await this.saveActivationToken({id:newId('token'),accountId:account.id,licenseId,installationId:'PENDING',tokenDigest:codeDigest,expiresAt:codeExpiresAt,createdAt});
     return {accountId:account.id,licenseId};
   }
 
+  async findAgentRelease(orderRef){
+    const row=await this.db.prepare('SELECT order_ref,email,product,license_id,expires_at,delivery_status FROM agent_releases WHERE order_ref=?').bind(orderRef).first();
+    return row?{orderRef:row.order_ref,email:row.email,product:row.product,licenseId:row.license_id||null,expiresAt:row.expires_at||null,deliveryStatus:row.delivery_status||null}:null;
+  }
+  async claimAgentRelease({orderRef,email,product,now,staleBefore}){
+    const result=await this.db.prepare(`INSERT INTO agent_releases(order_ref,email,product,created_at,updated_at) VALUES(?,?,?,?,?)
+      ON CONFLICT(order_ref) DO UPDATE SET updated_at=excluded.updated_at WHERE agent_releases.license_id IS NULL AND agent_releases.updated_at<?`)
+      .bind(orderRef,email,product,now,now,staleBefore).run();
+    return Number(result.meta?.changes||0)===1;
+  }
+  async finishAgentRelease({orderRef,licenseId,expiresAt,deliveryStatus,updatedAt}){
+    await this.db.prepare('UPDATE agent_releases SET license_id=?,expires_at=?,delivery_status=?,updated_at=? WHERE order_ref=?').bind(licenseId,expiresAt||null,deliveryStatus,updatedAt,orderRef).run();
+  }
+  async dropAgentRelease(orderRef){await this.db.prepare('DELETE FROM agent_releases WHERE order_ref=? AND license_id IS NULL').bind(orderRef).run();}
   async findLicenseById(id){
     const row=await this.db.prepare(`SELECT l.id,l.account_id,a.email_normalized AS email,l.product,l.status,l.expires_at,l.max_devices
       FROM licenses l JOIN accounts a ON a.id=l.account_id WHERE l.id=? LIMIT 1`).bind(id).first();
@@ -297,13 +325,13 @@ function recoveryPepper(env){return String(env.RECOVERY_PEPPER||env.ACTIVATION_P
 async function deliverCommercialWelcome({email,licenseId,code,codeExpiresAt,issuedAt,product},env){
   const pepper=String(env.ACTIVATION_PEPPER||'').trim();
   if(!pepper)return {status:'failed',reason:'activation_pepper_missing'};
-  if(!['ALMOXARIFADO','FROTA','NUTRIWAY','LOJA_ROUPAS','PETSHOP','POSPDV','MARKETPDV'].includes(product))
+  if(!AGENT_PRODUCTS.includes(product))
     return {status:'failed',reason:'product_not_supported'};
   const payload={email,licenseId,code,codeExpiresAt,issuedAt,...(product!=='LOJA_ROUPAS'?{product}:{})};
   payload.signature=await signWelcome(pepper,{...payload,product});
   try{
     const sender=env.MAIL_RELAY_FETCH||fetch;
-    const response=await sender(product==='FROTA'?'https://oficina-mail.artisys.dev/welcome-frota':product==='NUTRIWAY'?'https://oficina-mail.artisys.dev/welcome-nutriway':product==='MARKETPDV'?WELCOME_MARKETPDV_RELAY_URL:product==='POSPDV'?WELCOME_POSPDV_RELAY_URL:product==='PETSHOP'?WELCOME_PETSHOP_RELAY_URL:product==='ALMOXARIFADO'?WELCOME_ALMOX_RELAY_URL:WELCOME_RELAY_URL,{
+    const response=await sender(AGENT_WELCOME_URLS[product]?AGENT_WELCOME_URLS[product]:product==='FROTA'?'https://oficina-mail.artisys.dev/welcome-frota':product==='NUTRIWAY'?'https://oficina-mail.artisys.dev/welcome-nutriway':product==='MARKETPDV'?WELCOME_MARKETPDV_RELAY_URL:product==='POSPDV'?WELCOME_POSPDV_RELAY_URL:product==='PETSHOP'?WELCOME_PETSHOP_RELAY_URL:product==='ALMOXARIFADO'?WELCOME_ALMOX_RELAY_URL:WELCOME_RELAY_URL,{
       method:'POST',redirect:'manual',
       headers:{'content-type':'application/json'},
       body:JSON.stringify(payload),
@@ -323,7 +351,7 @@ async function authorizeWelcomeRelay(request,env){
     code=String(body.code||''),codeExpiresAt=String(body.codeExpiresAt||''),
     issuedAt=String(body.issuedAt||''),signature=String(body.signature||'');
   const product=body.product==null?'LOJA_ROUPAS':String(body.product||'');
-  if(!['LOJA_ROUPAS','ALMOXARIFADO','FROTA','NUTRIWAY','PETSHOP','POSPDV','MARKETPDV'].includes(product))return json({authorized:false},403);
+  if(!AGENT_PRODUCTS.includes(product))return json({authorized:false},403);
   const age=Date.now()-Date.parse(issuedAt);
   if(!email||!/^[A-Za-z0-9_-]{3,128}$/.test(licenseId)||!/^[0-9]{6}$/.test(code)||
     !/^[a-f0-9]{64}$/i.test(signature)||!Number.isFinite(age)||Math.abs(age)>65000||
@@ -344,6 +372,39 @@ async function authorizeWelcomeRelay(request,env){
   if(!await store.authorizeWelcomeRelay({tokenId:token.id,at}))return json({authorized:false},403);
   if(product==='NUTRIWAY')return json({authorized:true,product,downloadCode:await nutriTicket(pepper,email,licenseId,Date.parse(codeExpiresAt))});
 return json({authorized:true,product});
+}
+// Mesmas travas da liberação manual: sem instalador publicado, não emite licença que o cliente não consegue instalar.
+async function productUnavailable(env,product){
+  if(product==='PETSHOP')return !await petshopRelease(env)||!petshopPublicKey(env);
+  if(product==='NUTRIWAY')return !await nutriRelease(env);
+  if(['POSPDV','MARKETPDV'].includes(product))return !await pospdvRelease(env,product)||!petshopPublicKey(env);
+  if(AGENT_WELCOME_URLS[product])return !await latestInstaller(env,product);
+  // O e-mail destes dois leva instalador e manual: sem a edição comercial publicada, o link chegaria quebrado.
+  if(product==='ALMOXARIFADO')return (await almoxarifadoPublishedAsset(env)).status!==302;
+  if(product==='LOJA_ROUPAS')return (await lojaRoupasPublishedAsset(env,'installer')).status!==302;
+  return false;
+}
+async function logWelcome(db,{product,licenseId,email,accountId,delivery,createdAt}){
+  if(typeof db.logEmail==='function')try{await db.logEmail({id:newId('mail'),accountId,email,template:product.toLowerCase()+'-welcome:'+licenseId,status:delivery.status,error:delivery.reason,createdAt})}catch{ /* O resultado do envio já volta para o agente. */ }
+}
+async function issueForAgent({db,env,email,product,expiresAt}){
+  const pepper=String(env.ACTIVATION_PEPPER||'').trim();
+  if(!pepper||await productUnavailable(env,product))return {error:'product_unavailable'};
+  const code=randomCode(),createdAt=new Date().toISOString(),codeExpiresAt=new Date(Date.parse(createdAt)+ACTIVATION_TOKEN_TTL_MS).toISOString();
+  const provisioned=await db.provisionLicense({email,product,expiresAt,maxDevices:null,codeDigest:await digestToken({pepper,email,code}),codeExpiresAt,createdAt,source:'mercado-livre-agent'});
+  const delivery=await deliverCommercialWelcome({email,licenseId:provisioned.licenseId,code,codeExpiresAt,issuedAt:createdAt,product},env);
+  await logWelcome(db,{product,licenseId:provisioned.licenseId,email,accountId:provisioned.accountId,delivery,createdAt});
+  return {licenseId:provisioned.licenseId,delivery};
+}
+async function reissueForAgent({db,env,licenseId,email,product}){
+  const pepper=String(env.ACTIVATION_PEPPER||'').trim(),createdAt=new Date().toISOString(),code=randomCode();
+  if(!pepper)return null;
+  const codeExpiresAt=new Date(Date.parse(createdAt)+ACTIVATION_TOKEN_TTL_MS).toISOString();
+  const rotated=await db.rotateActivationTokenForLicense({licenseId,codeDigest:await digestToken({pepper,email,code}),codeExpiresAt,createdAt});
+  if(!rotated)return null;
+  const delivery=await deliverCommercialWelcome({email,licenseId,code,codeExpiresAt,issuedAt:createdAt,product},env);
+  await logWelcome(db,{product,licenseId,email,accountId:rotated.accountId,delivery,createdAt});
+  return delivery;
 }
 async function requestActivation(request,env){
   const body=await readBody(request);const email=normalizeEmail(body.email);const installationId=normalizeInstallationId(body.installationId);
@@ -968,6 +1029,31 @@ async function pospdvRelease(env,product='POSPDV'){
     return location.protocol==='https:'&&['release-assets.githubusercontent.com','objects.githubusercontent.com','github-releases.githubusercontent.com'].includes(location.hostname)?expected:null;
   }catch{return null}
 }
+// PDV e Oficina: sempre o instalador da última versão estável publicada.
+const AGENT_INSTALLERS={
+  PDV:{repo:'PDV-ARTISYS',name:version=>'ArtiSys-PDV-'+version+'-x64-Setup.exe'},
+  OFICINA:{repo:'OficinaAgricola',name:version=>'ArtiSys-Oficina-Setup-'+version+'-Windows-x64-Commercial.exe'}
+};
+async function latestInstaller(env,product){
+  const {repo,name}=AGENT_INSTALLERS[product],base='https://github.com/nutricionistaalmeidavh-spec/'+repo+'/releases/';
+  const installer=tag=>{const match=/^v?(\d+\.\d+\.\d+)$/.exec(tag||'');return match?base+'download/'+tag+'/'+name(match[1]):null};
+  const sender=env.AGENT_INSTALLER_FETCH||fetch,options={headers:{accept:'application/vnd.github+json','user-agent':'ArtiSys-License-Center'},redirect:'manual'};
+  try{
+    const response=await sender('https://api.github.com/repos/nutricionistaalmeidavh-spec/'+repo+'/releases/latest',{...options,signal:AbortSignal.timeout(6500),cf:{cacheTtl:300,cacheEverything:true}});
+    if(response.ok){
+      const release=await response.json(),expected=installer(release.tag_name);
+      return expected&&!release.draft&&!release.prerelease&&release.assets?.some(asset=>asset.browser_download_url===expected)?expected:null;
+    }
+  }catch{ /* Sem a API, usa o redirecionamento público abaixo. */ }
+  try{
+    const latest=await sender(base+'latest',{...options,signal:AbortSignal.timeout(6500)}),location=String(latest.headers.get('location')||'');
+    return location.startsWith(base+'tag/')?installer(location.slice((base+'tag/').length)):null;
+  }catch{return null}
+}
+async function installerRedirect(env,product){
+  const location=await latestInstaller(env,product);
+  return location?new Response(null,{status:302,headers:{location,'cache-control':'public, max-age=300','x-content-type-options':'nosniff'}}):json({error:'Instalador indisponível no momento.'},503);
+}
 async function registrarPospdvEmail(store,product,licenseId,email,accountId,delivery,createdAt){
   if(typeof store.logEmail==='function')try{await store.logEmail({id:newId('mail'),accountId,email,template:product.toLowerCase()+'-welcome:'+licenseId,status:delivery?.status||'failed',error:delivery?.reason,createdAt})}catch{}
 }
@@ -1009,6 +1095,9 @@ export async function handleRequest(request,env={}){
     const announcements=await handleAnnouncements(request,env,url,{adminAuthorized:()=>adminSessionAuthorized(request,env),readBody});if(announcements)return announcements;
     const adminResponse=await adminRoute(request,env,url);if(adminResponse)return adminResponse;
     const nexus=await handleNexusTrial(request,env,url,readyStore);if(nexus)return nexus;
+    if(url.pathname===AGENT_RELEASE_PATH)return await handleAgentRelease({request,env,json,store:()=>readyStore(env),normalizeEmail,products:AGENT_PRODUCTS,issue:issueForAgent,reissue:reissueForAgent});
+    if((request.method==='GET'||request.method==='HEAD')&&url.pathname==='/download/pdv')return await installerRedirect(env,'PDV');
+    if((request.method==='GET'||request.method==='HEAD')&&url.pathname==='/download/oficina')return await installerRedirect(env,'OFICINA');
     if(url.pathname==='/download/nutriway')return await nutriDownload(request,env);
     if((request.method==='GET'||request.method==='HEAD')&&url.pathname==='/download/almoxarifado')return await almoxarifadoPublishedAsset(env);
     if((request.method==='GET'||request.method==='HEAD')&&url.pathname==='/manual/almoxarifado.pdf')return await almoxarifadoPublishedAsset(env,{manual:true});

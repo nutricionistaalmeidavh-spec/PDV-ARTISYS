@@ -1,0 +1,72 @@
+// Liberação automática pedida pelo Agente Mercado Livre depois que o comprador informa o e-mail.
+// Os dois Workers ficam em contas Cloudflare diferentes. Por isso não há segredo compartilhado:
+// o agente assina cada pedido com a chave privada dele e aqui só existe a chave PÚBLICA.
+// Trocar por null desliga a rota.
+export const AGENT_RELEASE_PUBLIC_JWK={kty:'EC',crv:'P-256',x:'d5m8uZFjLIJDBFGwgRvUgZQEUHe_VDQMNsOaS5c3hl0',y:'Ix7h1dowyVr2RBFn4w0Gx-OgVbzttAMpciUNaYrIGzw'};
+
+export const AGENT_RELEASE_PATH='/v1/agent/releases';
+const MAX_SKEW_MS=5*60*1000;
+const PENDING_LEASE_MS=2*60*1000;
+const ORDER_REF=/^ml-\d{6,24}$/;
+
+function bytesFromBase64Url(value){
+  const base=String(value||'').replace(/-/g,'+').replace(/_/g,'/');
+  return Uint8Array.from(atob(base.padEnd(Math.ceil(base.length/4)*4,'=')),char=>char.charCodeAt(0));
+}
+async function validSignature(jwk,{timestamp,raw,signature}){
+  if(!/^\d{13}$/.test(timestamp)||Math.abs(Date.now()-Number(timestamp))>MAX_SKEW_MS)return false;
+  if(!/^[A-Za-z0-9_-]{86}$/.test(signature))return false;
+  try{
+    const key=await crypto.subtle.importKey('jwk',{kty:'EC',crv:'P-256',x:jwk.x,y:jwk.y,ext:true},{name:'ECDSA',namedCurve:'P-256'},false,['verify']);
+    return await crypto.subtle.verify({name:'ECDSA',hash:'SHA-256'},key,bytesFromBase64Url(signature),new TextEncoder().encode(timestamp+'.'+raw));
+  }catch{return false}
+}
+/** Data em que a licença vence, contada no fim do dia. Vazio só é aceito quando o pedido diz "lifetime". */
+function expiryFrom(body){
+  if(body.lifetime===true)return body.expiresOn?undefined:null;
+  const match=/^\d{4}-\d{2}-\d{2}$/.test(String(body.expiresOn||''));
+  const date=match?new Date(body.expiresOn+'T23:59:59.999Z'):null;
+  return date&&!Number.isNaN(date.getTime())&&date.getTime()>Date.now()?date.toISOString():undefined;
+}
+const publicResult=(record,extra={})=>({status:'released',orderRef:record.orderRef,licenseId:record.licenseId,product:record.product,expiresAt:record.expiresAt||null,delivery:{status:record.deliveryStatus},...extra});
+
+/**
+ * Um pedido do Mercado Livre libera no máximo uma licença. Repetir a chamada não cria outra:
+ * se o e-mail já saiu, devolve o mesmo resultado; se não saiu, renova o código e tenta de novo.
+ * O código de ativação só vai no e-mail, nunca na resposta.
+ */
+export async function handleAgentRelease({request,env,json,store,normalizeEmail,products,issue,reissue}){
+  const jwk=env.AGENT_RELEASE_PUBLIC_JWK||AGENT_RELEASE_PUBLIC_JWK;
+  if(!jwk)return json({error:'agent_release_disabled'},503);
+  if(request.method!=='POST')return json({error:'method_not_allowed'},405);
+  const raw=await request.text();
+  if(raw.length>4096)return json({error:'payload_too_large'},413);
+  const authorized=await validSignature(jwk,{raw,timestamp:String(request.headers.get('x-artisys-timestamp')||''),signature:String(request.headers.get('x-artisys-signature')||'')});
+  if(!authorized)return json({error:'unauthorized'},401);
+  let body;try{body=JSON.parse(raw)}catch{return json({error:'invalid_json'},400)}
+  const orderRef=String(body?.orderRef||''),email=normalizeEmail(body?.email),product=String(body?.product||''),expiresAt=expiryFrom(body||{});
+  if(!ORDER_REF.test(orderRef)||!email||email.length>254||!products.includes(product)||expiresAt===undefined)return json({error:'invalid_release'},400);
+
+  const db=await store();
+  const now=new Date().toISOString();
+  const prior=await db.findAgentRelease(orderRef);
+  if(prior&&(prior.email!==email||prior.product!==product))return json({error:'order_already_released'},409);
+  if(prior?.licenseId){
+    if(prior.deliveryStatus==='sent')return json(publicResult(prior,{repeated:true}));
+    const delivery=await reissue({db,env,licenseId:prior.licenseId,email,product});
+    if(!delivery)return json({error:'license_not_active'},409);
+    await db.finishAgentRelease({orderRef,licenseId:prior.licenseId,expiresAt:prior.expiresAt,deliveryStatus:delivery.status,updatedAt:now});
+    return json(publicResult({...prior,deliveryStatus:delivery.status},{repeated:true}));
+  }
+  if(!await db.claimAgentRelease({orderRef,email,product,now,staleBefore:new Date(Date.now()-PENDING_LEASE_MS).toISOString()}))return json({error:'release_in_progress'},409);
+  if(await db.findActiveLicense(email,product)){
+    await db.dropAgentRelease(orderRef);
+    return json({error:'active_license_exists'},409);
+  }
+  let issued;
+  try{issued=await issue({db,env,email,product,expiresAt})}
+  catch(error){await db.dropAgentRelease(orderRef);throw error}
+  if(issued.error){await db.dropAgentRelease(orderRef);return json({error:issued.error},503)}
+  await db.finishAgentRelease({orderRef,licenseId:issued.licenseId,expiresAt,deliveryStatus:issued.delivery.status,updatedAt:now});
+  return json(publicResult({orderRef,licenseId:issued.licenseId,product,expiresAt,deliveryStatus:issued.delivery.status}),201);
+}
