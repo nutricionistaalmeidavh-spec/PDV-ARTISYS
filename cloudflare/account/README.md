@@ -91,7 +91,7 @@ As APIs administrativas de licença exigem uma sessão válida.
 - O pedido vem assinado (ECDSA P-256). Aqui fica só a chave pública, em `src/agent-releases.mjs`; com `null` a rota responde 503. Não há segredo para configurar nesta conta.
 - Cliente com licença ativa do mesmo produto recebe 409 e nada muda. O código de ativação vai apenas no e-mail.
 - PDV ArtiSys e Oficina recebem e-mail neste fluxo. No painel, a liberação manual dos dois continua exibindo o código para copiar.
-- `GET /download/pdv`, `GET /download/oficina` e `GET /download/wppprospector` apontam para o instalador da última versão estável.
+- `GET /download/{pdv,oficina,wppprospector,holerite,barbearia}` apontam para o instalador da última versão estável.
 
 ## D1
 
