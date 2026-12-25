@@ -24,7 +24,7 @@ function scenario(t,{mailUp=true}={}){
   AGENT_INSTALLER_FETCH:async url=>{
    const [repo,tag,file]=[['OficinaAgricola','v1.0.16','ArtiSys-Oficina-Setup-1.0.16-Windows-x64-Commercial.exe'],
     ['holerite','v0.5.0','ArtiSys-Holerites-Setup-0.5.0.exe'],['sistema-barbearia','v1.0.0','Nexus-Barber-ArtiSys-Setup-1.0.0.exe'],
-    ['CLINICASMEDICAS','plennus-clinic-v2.0.0','Plennus-Clinic-Setup-2.0.0.exe'],
+    ['CLINICASMEDICAS','clinica-v2.0.0','ArtiSys-Clinica-Setup-2.0.0.exe'],
     ['WppProspector','v0.1.6','ArtiSys-WppProspector-Setup-0.1.6-x64.exe'],['PDV-ARTISYS','v2.0.23','ArtiSys-PDV-2.0.23-x64-Setup.exe']].find(([name])=>url.includes(name));
    return Response.json({tag_name:tag,assets:[{browser_download_url:'https://github.com/nutricionistaalmeidavh-spec/'+repo+'/releases/download/'+tag+'/'+file}]});
   },
@@ -79,7 +79,7 @@ test('CRM: e-mail próprio, sem pedir senha de administrador, e licença para at
  const response=await handleRequest(new Request(CENTRAL+'/download/wppprospector'),s.env);
  assert.equal(response.status,302);assert.ok(response.headers.get('location').endsWith('/v0.1.6/ArtiSys-WppProspector-Setup-0.1.6-x64.exe'));
 });
-for(const [product,path,file,name] of [['HOLERITE','holerite','/v0.5.0/ArtiSys-Holerites-Setup-0.5.0.exe',/Ponto e Holerite/],['BARBEARIA','barbearia','/v1.0.0/Nexus-Barber-ArtiSys-Setup-1.0.0.exe',/Nexus Barber/],['CLINICA','clinica','/plennus-clinic-v2.0.0/Plennus-Clinic-Setup-2.0.0.exe',/Plennus Clinic/]])
+for(const [product,path,file,name] of [['HOLERITE','holerite','/v0.5.0/ArtiSys-Holerites-Setup-0.5.0.exe',/Ponto e Holerite/],['BARBEARIA','barbearia','/v1.0.0/Nexus-Barber-ArtiSys-Setup-1.0.0.exe',/Nexus Barber/],['CLINICA','clinica','/clinica-v2.0.0/ArtiSys-Clinica-Setup-2.0.0.exe',/ArtiSys Clínica/]])
 test(product+': agente e painel liberam, o e-mail leva o instalador e o código vale uma vez só',async t=>{
  const s=scenario(t);
  assert.equal((await s.call(order({product}))).status,201);

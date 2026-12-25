@@ -14,8 +14,8 @@ const AUTOMATIC={
     steps:['1. Baixe e instale no computador onde a folha será feita (Windows 10 ou 11).','2. Abra o ArtiSys Holerites com internet e informe este mesmo e-mail e o código acima.','3. Cadastre a empresa e os funcionários. Os dados ficam só no seu computador.']},
   BARBEARIA:{route:'/welcome-barbearia',name:'Nexus Barber ArtiSys',download:DOWNLOADS+'barbearia',
     steps:['1. Baixe e instale no computador da barbearia (Windows 10 ou 11).','2. Abra o Nexus Barber e crie o usuário administrador e a senha. Eles ficam só no seu computador.','3. No menu, abra Sobre e licença e informe este mesmo e-mail e o código acima, com internet.','4. Cadastre serviços e barbeiros e comece a agendar.']},
-  CLINICA:{route:'/welcome-clinica',name:'Plennus Clinic',download:DOWNLOADS+'clinica',
-    steps:['1. Baixe e instale no computador principal da clínica (Windows 10 ou 11).','2. Abra o Plennus Clinic e crie o usuário administrador e a senha. Eles ficam só no seu computador.','3. Em Ajustes, abra Licença e versão e informe este mesmo e-mail e o código acima, com internet.','4. Cadastre os profissionais e comece pela agenda. Os outros computadores e celulares usam o sistema pelo Wi-Fi da clínica.']}
+  CLINICA:{route:'/welcome-clinica',name:'ArtiSys Clínica',download:DOWNLOADS+'clinica',
+    steps:['1. Baixe e instale no computador principal da clínica (Windows 10 ou 11).','2. Abra o ArtiSys Clínica e crie o usuário administrador e a senha. Eles ficam só no seu computador.','3. Em Ajustes, abra Licença e versão e informe este mesmo e-mail e o código acima, com internet.','4. Cadastre os profissionais e comece pela agenda. Os outros computadores e celulares usam o sistema pelo Wi-Fi da clínica.']}
 };
 const defaultSteps=name=>[
   '1. Baixe e instale no computador principal.',
