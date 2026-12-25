@@ -24,6 +24,7 @@ function scenario(t,{mailUp=true}={}){
   AGENT_INSTALLER_FETCH:async url=>{
    const [repo,tag,file]=[['OficinaAgricola','v1.0.16','ArtiSys-Oficina-Setup-1.0.16-Windows-x64-Commercial.exe'],
     ['holerite','v0.5.0','ArtiSys-Holerites-Setup-0.5.0.exe'],['sistema-barbearia','v1.0.0','Nexus-Barber-ArtiSys-Setup-1.0.0.exe'],
+    ['CLINICASMEDICAS','plennus-clinic-v2.0.0','Plennus-Clinic-Setup-2.0.0.exe'],
     ['WppProspector','v0.1.6','ArtiSys-WppProspector-Setup-0.1.6-x64.exe'],['PDV-ARTISYS','v2.0.23','ArtiSys-PDV-2.0.23-x64-Setup.exe']].find(([name])=>url.includes(name));
    return Response.json({tag_name:tag,assets:[{browser_download_url:'https://github.com/nutricionistaalmeidavh-spec/'+repo+'/releases/download/'+tag+'/'+file}]});
   },
@@ -78,7 +79,7 @@ test('CRM: e-mail próprio, sem pedir senha de administrador, e licença para at
  const response=await handleRequest(new Request(CENTRAL+'/download/wppprospector'),s.env);
  assert.equal(response.status,302);assert.ok(response.headers.get('location').endsWith('/v0.1.6/ArtiSys-WppProspector-Setup-0.1.6-x64.exe'));
 });
-for(const [product,path,file,name] of [['HOLERITE','holerite','/v0.5.0/ArtiSys-Holerites-Setup-0.5.0.exe',/Ponto e Holerite/],['BARBEARIA','barbearia','/v1.0.0/Nexus-Barber-ArtiSys-Setup-1.0.0.exe',/Nexus Barber/]])
+for(const [product,path,file,name] of [['HOLERITE','holerite','/v0.5.0/ArtiSys-Holerites-Setup-0.5.0.exe',/Ponto e Holerite/],['BARBEARIA','barbearia','/v1.0.0/Nexus-Barber-ArtiSys-Setup-1.0.0.exe',/Nexus Barber/],['CLINICA','clinica','/plennus-clinic-v2.0.0/Plennus-Clinic-Setup-2.0.0.exe',/Plennus Clinic/]])
 test(product+': agente e painel liberam, o e-mail leva o instalador e o código vale uma vez só',async t=>{
  const s=scenario(t);
  assert.equal((await s.call(order({product}))).status,201);
@@ -95,6 +96,17 @@ test(product+': agente e painel liberam, o e-mail leva o instalador e o código 
  const panel=await handleRequest(new Request(CENTRAL+'/v1/admin/licenses',{method:'POST',headers:{cookie:session.headers.get('set-cookie').split(';')[0]},body:JSON.stringify({email:'painel@example.com',product})}),s.env);
  assert.equal(panel.status,201);assert.equal((await panel.json()).delivery.status,'sent');
  assert.equal(s.messages[1].to,'painel@example.com');
+});
+test('CLINICA: o instalador do sistema antigo (1.x) nunca vai para o cliente, nem pelo desvio sem API',async t=>{
+ const s=scenario(t),tag='plennus-clinic-v1.0.37',base='https://github.com/nutricionistaalmeidavh-spec/CLINICASMEDICAS/releases/';
+ const api=async()=>Response.json({tag_name:tag,assets:[{browser_download_url:base+'download/'+tag+'/Plennus-Clinic-Setup-1.0.37.exe'}]});
+ const semApi=async url=>url.includes('api.github.com')?new Response('{}',{status:403}):new Response(null,{status:302,headers:{location:base+'tag/'+tag}});
+ for(const sender of [api,semApi]){
+  s.env.AGENT_INSTALLER_FETCH=sender;
+  assert.equal((await handleRequest(new Request(CENTRAL+'/download/clinica'),s.env)).status,503);
+  assert.ok((await s.call(order({product:'CLINICA'}))).status>=400);
+ }
+ assert.equal(s.messages.length,0);
 });
 test('NutriWay usa a última versão estável quando nenhuma está fixada',async t=>{
  const s=scenario(t),urls=[];
