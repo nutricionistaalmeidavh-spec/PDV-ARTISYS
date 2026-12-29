@@ -7,7 +7,8 @@ export const AGENT_RELEASE_PUBLIC_JWK={kty:'EC',crv:'P-256',x:'d5m8uZFjLIJDBFGwg
 export const AGENT_RELEASE_PATH='/v1/agent/releases';
 const MAX_SKEW_MS=5*60*1000;
 const PENDING_LEASE_MS=2*60*1000;
-const ORDER_REF=/^ml-\d{6,24}$/;
+// ml-: venda do Mercado Livre. web-: venda paga no site, com o número do pedido da central de pagamentos.
+const ORDER_REF=/^(?:ml-\d{6,24}|web-[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12})$/;
 
 function bytesFromBase64Url(value){
   const base=String(value||'').replace(/-/g,'+').replace(/_/g,'/');
@@ -31,7 +32,7 @@ function expiryFrom(body){
 const publicResult=(record,extra={})=>({status:'released',orderRef:record.orderRef,licenseId:record.licenseId,product:record.product,expiresAt:record.expiresAt||null,delivery:{status:record.deliveryStatus},...extra});
 
 /**
- * Um pedido do Mercado Livre libera no máximo uma licença. Repetir a chamada não cria outra:
+ * Um pedido (Mercado Livre ou site) libera no máximo uma licença. Repetir a chamada não cria outra:
  * se o e-mail já saiu, devolve o mesmo resultado; se não saiu, renova o código e tenta de novo.
  * O código de ativação só vai no e-mail, nunca na resposta.
  */
