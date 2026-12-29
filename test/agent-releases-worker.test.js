@@ -165,3 +165,12 @@ test('sem instalador comercial publicado, não emite licença nem manda link que
  s.env.ALMOX_RELEASE_FETCH=release('ArtiSys-Almoxarifado-Setup-1.0.6-Commercial.exe');
  assert.equal((await s.call(order({product:'ALMOXARIFADO'}))).status,201);
 });
+
+test('venda paga no site usa o número do pedido e segue a mesma regra de uma licença por pedido',async t=>{
+ const s=scenario(t),orderRef='web-0eb763e1-3671-4386-bc74-081160317d65';
+ assert.equal((await s.call(order({orderRef}))).status,201);
+ assert.equal((await s.call(order({orderRef}))).body.repeated,true);
+ assert.equal(s.licenses().length,1);
+ for(const bad of ['web-1','web-0EB763E1-3671-4386-bc74-081160317d65','site-0eb763e1-3671-4386-bc74-081160317d65',orderRef+'0'])
+  assert.equal((await s.call(order({orderRef:bad}))).status,400,bad);
+});
