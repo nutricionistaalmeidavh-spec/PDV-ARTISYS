@@ -53,6 +53,7 @@ class MemoryStore {
     return {accountId:account.id,licenseId:license.id};
   }
 
+  async countInstallations(licenseId){return [...this.installations.values()].filter(i=>i.licenseId===licenseId).length;}
   async registerCRMInstallation(record,maxDevices){const devices=[...this.installations.values()].filter(i=>i.licenseId===record.licenseId);if(devices.length>=maxDevices&&!devices.some(i=>i.installationId===record.installationId))return false;const prior=this.installations.get(record.installationId);if(prior&&prior.licenseId!==record.licenseId)return false;this.installations.set(record.installationId,{...record});return true;}
   async setCRMDeviceLimit(licenseId,maxDevices){const license=this.licenses.find(x=>x.id===licenseId&&['WPPPROSPECTOR','POSPDV'].includes(x.product));if(!license)return false;if([...this.installations.values()].filter(i=>i.licenseId===licenseId).length>maxDevices)return false;license.maxDevices=maxDevices;return true;}
   async removeInstallation(licenseId,installationId){const prior=this.installations.get(installationId);if(!prior||prior.licenseId!==licenseId)return false;this.installations.delete(installationId);return true;}
@@ -758,6 +759,38 @@ test('POSPDV libera segundo computador só na licença escolhida e mantém 1 com
   assert.equal((await admin('/'+license.licenseId,'PATCH',{maxDevices:1})).status,409);
   const panel=await (await handleRequest(request('/admin',{headers}),e)).text();
   assert.match(panel,/'POSPDV'\]\.includes\(license\.product\)\)\{const limit/);
+});
+test('POSPDV: segundo computador ocupa vaga da licença do principal e respeita o limite',async()=>{
+  const {handleRequest}=await loadWorker(),e=env();
+  const keys=await crypto.subtle.generateKey({name:'ECDSA',namedCurve:'P-256'},true,['sign','verify']);
+  e.NEXUS_LICENSE_SIGNING_JWK=await crypto.subtle.exportKey('jwk',keys.privateKey);
+  const installer='https://github.com/nutricionistaalmeidavh-spec/POSPDV/releases/download/v0.2.0/POSPDV-Setup-0.2.0.exe';
+  e.POSPDV_RELEASE_FETCH=async()=>Response.json({tag_name:'v0.2.0',draft:false,prerelease:false,assets:[{name:'POSPDV-Setup-0.2.0.exe',browser_download_url:installer}]});
+  e.MAIL_RELAY_FETCH=async()=>Response.json({accepted:true},{status:202});
+  const {cookie}=await login(handleRequest,e),headers=cookieHeaders(cookie),email='terminal@example.com',main='pospdv-principal-01';
+  const license=await (await handleRequest(request('/v1/admin/licenses',{method:'POST',headers,body:JSON.stringify({email,product:'POSPDV'})}),e)).json();
+  const seat=body=>handleRequest(request('/v1/pospdv/terminals',{method:'POST',body:JSON.stringify({installationId:main,licenseId:license.licenseId,...body})}),e);
+  const terminalId='terminal-11111111-2222-4333-8444-555555555555',other='terminal-99999999-2222-4333-8444-555555555555';
+  const active=async id=>(await (await handleRequest(request('/v1/license/status?product=POSPDV&installationId='+id),e)).json()).active;
+  assert.equal((await seat({action:'claim',terminalId})).status,403,'principal ainda não ativado');
+  assert.equal((await handleRequest(request('/v1/activation/verify',{method:'POST',body:JSON.stringify({email,installationId:main,product:'POSPDV',code:license.code})}),e)).status,200);
+  assert.deepEqual(await (await seat({action:'check'})).json(),{maxDevices:1,used:1});
+  assert.equal((await seat({action:'claim',terminalId})).status,409);
+  await handleRequest(request('/v1/admin/licenses/'+license.licenseId,{method:'PATCH',headers,body:JSON.stringify({maxDevices:2})}),e);
+  const claimed=await seat({action:'claim',terminalId}),{entitlement}=await claimed.json();
+  assert.equal(claimed.status,200);
+  assert.equal(entitlement.payload.installationId,terminalId);
+  assert.equal(entitlement.payload.licenseId,license.licenseId);
+  assert.equal(await crypto.subtle.verify({name:'ECDSA',hash:'SHA-256'},keys.publicKey,Buffer.from(entitlement.signature,'base64url'),Buffer.from(JSON.stringify(entitlement.payload))),true);
+  assert.equal((await seat({action:'claim',terminalId})).status,200,'repetir o mesmo terminal não gasta outra vaga');
+  assert.equal((await seat({action:'claim',terminalId:other})).status,409);
+  assert.equal((await seat({action:'claim',terminalId:'qualquer-coisa'})).status,400);
+  assert.equal((await seat({action:'claim',terminalId:other,licenseId:'lic-de-outro'})).status,403);
+  assert.equal((await seat({action:'claim',terminalId:other,installationId:terminalId})).status,403,'terminal não abre vaga para outro');
+  assert.equal(await active(terminalId),true);
+  assert.deepEqual(await (await seat({action:'release',terminalId})).json(),{released:true});
+  assert.equal(await active(terminalId),false);
+  assert.equal(await active(main),true);
 });
 test('POSPDV: resolve official latest release redirect when GitHub API is unavailable',async()=>{
   const {handleRequest}=await loadWorker(),e=env();

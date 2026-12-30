@@ -306,6 +306,9 @@ class D1AccountStore{
       .bind(maxDevices,id,id,maxDevices).run();
     return Number(result.meta?.changes||0)>0;
   }
+  async countInstallations(licenseId){
+    return Number((await this.db.prepare('SELECT COUNT(*) AS total FROM installations WHERE license_id=?').bind(licenseId).first())?.total||0);
+  }
   async removeInstallation(licenseId,installationId){
     const result=await this.db.prepare('DELETE FROM installations WHERE license_id=? AND installation_id=?')
       .bind(licenseId,installationId).run();
@@ -447,6 +450,26 @@ async function verifyActivation(request,env){
   const consumed=claimFirst||await store.consumeActivationToken(token.id,now);
   if(['POSPDV','MARKETPDV'].includes(product)&&consumed!==true)return json({error:'Codigo ja utilizado ou expirado.'},400);
   return json({licenseId:license.id,accountEmail:email,product,expiresAt:license.expiresAt||null,activatedAt:now,...(entitlement?{entitlement}:{})});
+}
+
+// Segundo computador do POSPDV: o caixa principal, já ativado, pede uma vaga da própria licença.
+// O terminal ocupa um dispositivo como qualquer instalação; "Alterar limite" decide quantos cabem.
+async function posTerminalSeat(request,env){
+  const body=await readBody(request),installationId=normalizeInstallationId(body.installationId),action=String(body.action||'');
+  if(!installationId||!['check','claim','release'].includes(action))return json({error:'Dados do terminal invalidos.'},400);
+  const store=await readyStore(env),now=new Date().toISOString(),main=await store.findInstallation(installationId);
+  if(installationId.startsWith('terminal-')||!activeInstallation(main,now)||main.product!=='POSPDV'||main.licenseId!==body.licenseId)
+    return json({error:'Computador principal sem licenca ativa.'},403);
+  const license=await store.findLicenseById(main.licenseId),maxDevices=deviceLimit('POSPDV',license?.maxDevices);
+  if(action==='check')return json({maxDevices,used:await store.countInstallations(main.licenseId)});
+  const terminalId=String(body.terminalId||'');
+  if(!/^terminal-[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/.test(terminalId))return json({error:'Dados do terminal invalidos.'},400);
+  if(action==='release')return json({released:await store.removeInstallation(main.licenseId,terminalId)});
+  const email=normalizeEmail(main.accountEmail);
+  const entitlement=await signNexusEntitlement(env,{licenseId:main.licenseId,email,installationId:terminalId,product:'POSPDV',kind:'COMMERCIAL',issuedAt:now,expiresAt:main.expiresAt||null});
+  const installation={installationId:terminalId,accountId:license.accountId||null,licenseId:main.licenseId,accountEmail:email,product:'POSPDV',status:'ACTIVE',activatedAt:now};
+  if(!await store.registerCRMInstallation(installation,maxDevices))return json({error:'Limite de computadores desta licenca atingido.',maxDevices},409);
+  return json({entitlement,maxDevices});
 }
 
 async function requestPasswordRecovery(request,env){
@@ -741,7 +764,7 @@ async function load(){try{void loadNexusOverview();const j=await api('/v1/admin/
     button.addEventListener('click',()=>reactivate(license.id));actions.prepend(button);
     if(license.product==='PDV_NEXUS_2'&&license.kind==='TRIAL'){const convert=document.createElement('button');convert.type='button';convert.className='secondary';convert.textContent='Converter em comercial';convert.addEventListener('click',()=>convertTrial(license.id));actions.prepend(convert);}
     if(['WPPPROSPECTOR','POSPDV'].includes(license.product)){const limit=document.createElement('button');limit.type='button';limit.className='secondary';limit.textContent='Alterar limite';limit.addEventListener('click',()=>changeDeviceLimit(license.id,license.max_devices||(license.product==='POSPDV'?1:3)));actions.append(limit);}
-    if(['WPPPROSPECTOR','PETSHOP','POSPDV','MARKETPDV'].includes(license.product))for(const id of license.device_ids||[]){const remove=document.createElement('button');remove.type='button';remove.className='secondary';remove.textContent='Desativar PC: '+id.slice(0,12);remove.title=id;remove.addEventListener('click',()=>removeDevice(license.id,id));actions.append(remove);}
+    if(['WPPPROSPECTOR','PETSHOP','POSPDV','MARKETPDV'].includes(license.product))for(const id of license.device_ids||[]){const remove=document.createElement('button');remove.type='button';remove.className='secondary';remove.textContent=id.startsWith('terminal-')?'Desativar PC adicional: '+id.slice(9,17):'Desativar PC: '+id.slice(0,12);remove.title=id;remove.addEventListener('click',()=>removeDevice(license.id,id));actions.append(remove);}
   });
 }catch(e){alert(e.message)}}
 async function release(){try{const product=document.querySelector('#product').value,email=document.querySelector('#email').value,expiresAt=document.querySelector('#expires').value||null;const j=await api('/v1/admin/licenses',{method:'POST',body:JSON.stringify({email,product,expiresAt,...(product==='WPPPROSPECTOR'?{maxDevices:Number(document.querySelector('#maxDevices').value)}:{})})});document.querySelector('#released-code').textContent=j.code;document.querySelector('#released-expiry').textContent='Código válido até '+j.codeExpiresAt+(j.delivery?' · E-mail: '+(j.delivery.status==='sent'?'enviado':'falhou — envie o código manualmente ou reemita'):'');document.querySelector('#released').style.display='block';await load()}catch(e){alert(e.message)}}
@@ -1128,6 +1151,7 @@ export async function handleRequest(request,env={}){
     if(request.method==='GET'&&url.pathname==='/health')return json({ok:true,service:'artisys-account'});
     if(request.method==='POST'&&url.pathname==='/v1/activation/request')return await requestActivation(request,env);
     if(request.method==='POST'&&url.pathname==='/v1/activation/verify')return await verifyActivation(request,env);
+    if(request.method==='POST'&&url.pathname==='/v1/pospdv/terminals')return await posTerminalSeat(request,env);
     if(request.method==='POST'&&url.pathname==='/v1/password-recovery/relay-authorize')return await authorizeMailRelay(request,env);
     if(request.method==='POST'&&url.pathname==='/v1/license-welcome/relay-authorize')return await authorizeWelcomeRelay(request,env);
     if(request.method==='POST'&&url.pathname==='/v1/password-recovery/request')return await requestPasswordRecovery(request,env);
