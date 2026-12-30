@@ -302,7 +302,7 @@ class D1AccountStore{
     return Number(result.meta?.changes||0)>0;
   }
   async setCRMDeviceLimit(id,maxDevices){
-    const result=await this.db.prepare("UPDATE licenses SET max_devices=? WHERE id=? AND product='WPPPROSPECTOR' AND (SELECT COUNT(*) FROM installations WHERE license_id=?)<=?")
+    const result=await this.db.prepare("UPDATE licenses SET max_devices=? WHERE id=? AND product IN ('WPPPROSPECTOR','POSPDV') AND (SELECT COUNT(*) FROM installations WHERE license_id=?)<=?")
       .bind(maxDevices,id,id,maxDevices).run();
     return Number(result.meta?.changes||0)>0;
   }
@@ -414,6 +414,8 @@ async function requestActivation(request,env){
   return json({accepted:true,message:'Use o codigo de ativacao fornecido pelo administrador ArtiSys.'},202);
 }
 
+// Computadores por licença. CRM: 3 por padrão. POSPDV: 1, e o painel pode liberar mais para um cliente.
+const deviceLimit=(product,maxDevices)=>product==='WPPPROSPECTOR'?Number(maxDevices||3):product==='POSPDV'?Number(maxDevices||1):1;
 async function verifyActivation(request,env){
   const body=await readBody(request);const email=normalizeEmail(body.email);const installationId=normalizeInstallationId(body.installationId);const product=normalizeProduct(body.product);const code=String(body.code||'').trim();
   if(!email||!installationId||!product||!/^\d{6}$/.test(code))return json({error:'Codigo de ativacao invalido ou expirado.'},400);
@@ -440,7 +442,7 @@ async function verifyActivation(request,env){
   if(claimFirst&&!await store.consumeActivationToken(token.id,now))return json({error:'Código já utilizado ou expirado.'},400);
   const installation={installationId,accountId:token.accountId||license.accountId||null,licenseId:license.id,accountEmail:email,product,status:'ACTIVE',activatedAt:now};
   if(['WPPPROSPECTOR','PETSHOP','POSPDV','MARKETPDV'].includes(product)){
-    if(!await store.registerCRMInstallation(installation,product==='WPPPROSPECTOR'?Number(license.maxDevices||3):1))return json({error:'Limite de computadores desta licenca atingido. Desative um dispositivo na Central antes de ativar outro.'},409);
+    if(!await store.registerCRMInstallation(installation,deviceLimit(product,license.maxDevices)))return json({error:'Limite de computadores desta licenca atingido. Desative um dispositivo na Central antes de ativar outro.'},409);
   }else await store.saveInstallation(installation);
   const consumed=claimFirst||await store.consumeActivationToken(token.id,now);
   if(['POSPDV','MARKETPDV'].includes(product)&&consumed!==true)return json({error:'Codigo ja utilizado ou expirado.'},400);
@@ -738,7 +740,7 @@ async function load(){try{void loadNexusOverview();const j=await api('/v1/admin/
     const button=document.createElement('button');button.type='button';button.textContent='Reativar instalação';
     button.addEventListener('click',()=>reactivate(license.id));actions.prepend(button);
     if(license.product==='PDV_NEXUS_2'&&license.kind==='TRIAL'){const convert=document.createElement('button');convert.type='button';convert.className='secondary';convert.textContent='Converter em comercial';convert.addEventListener('click',()=>convertTrial(license.id));actions.prepend(convert);}
-    if(license.product==='WPPPROSPECTOR'){const limit=document.createElement('button');limit.type='button';limit.className='secondary';limit.textContent='Alterar limite';limit.addEventListener('click',()=>changeDeviceLimit(license.id,license.max_devices||3));actions.append(limit);}
+    if(['WPPPROSPECTOR','POSPDV'].includes(license.product)){const limit=document.createElement('button');limit.type='button';limit.className='secondary';limit.textContent='Alterar limite';limit.addEventListener('click',()=>changeDeviceLimit(license.id,license.max_devices||(license.product==='POSPDV'?1:3)));actions.append(limit);}
     if(['WPPPROSPECTOR','PETSHOP','POSPDV','MARKETPDV'].includes(license.product))for(const id of license.device_ids||[]){const remove=document.createElement('button');remove.type='button';remove.className='secondary';remove.textContent='Desativar PC: '+id.slice(0,12);remove.title=id;remove.addEventListener('click',()=>removeDevice(license.id,id));actions.append(remove);}
   });
 }catch(e){alert(e.message)}}
@@ -754,7 +756,7 @@ async function reactivate(id){
   }catch(e){alert(e.message)}
 }
 async function convertTrial(id){const input=prompt('Validade da licença comercial (AAAA-MM-DD). Deixe vazio para vitalícia.','');if(input===null)return;if(input&&!/^\\d{4}-\\d{2}-\\d{2}$/.test(input)){alert('Data inválida');return;}try{await api('/v1/admin/licenses/'+encodeURIComponent(id),{method:'PATCH',body:JSON.stringify({convertToCommercial:true,expiresAt:input||null})});await load()}catch(e){alert(e.message)}}
-async function changeDeviceLimit(licenseId,current){const raw=prompt('Quantos computadores esta licença CRM permite? (1 a 20)',String(current));if(raw===null)return;const maxDevices=Number(raw);if(!Number.isInteger(maxDevices)||maxDevices<1||maxDevices>20){alert('Informe um número inteiro entre 1 e 20.');return;}try{await api('/v1/admin/licenses/'+encodeURIComponent(licenseId),{method:'PATCH',body:JSON.stringify({maxDevices})});await load()}catch(e){alert(e.message)}}
+async function changeDeviceLimit(licenseId,current){const raw=prompt('Quantos computadores esta licença permite? (1 a 20)',String(current));if(raw===null)return;const maxDevices=Number(raw);if(!Number.isInteger(maxDevices)||maxDevices<1||maxDevices>20){alert('Informe um número inteiro entre 1 e 20.');return;}try{await api('/v1/admin/licenses/'+encodeURIComponent(licenseId),{method:'PATCH',body:JSON.stringify({maxDevices})});await load()}catch(e){alert(e.message)}}
 async function removeDevice(licenseId,installationId){if(!confirm('Desvincular este computador? Uma licença já ativada offline pode continuar válida até o fim da validade assinada.'))return;try{await api('/v1/admin/licenses/'+encodeURIComponent(licenseId)+'/installations/'+encodeURIComponent(installationId),{method:'DELETE'});await load()}catch(e){alert(e.message)}}
 function toggleCRMDevices(){document.querySelector('#crm-device-field').hidden=document.querySelector('#product').value!=='WPPPROSPECTOR'}
 document.querySelector('#product').addEventListener('change',toggleCRMDevices);toggleCRMDevices();
@@ -877,7 +879,7 @@ async function adminRoute(request,env,url){
     }
     if(Object.hasOwn(body,'maxDevices')){
       if(!Number.isInteger(body.maxDevices)||body.maxDevices<1||body.maxDevices>20)return json({error:'Limite de dispositivos invalido (1 a 20).'},400);
-      if(!await store.setCRMDeviceLimit(id,body.maxDevices))return json({error:'Nao e possivel diminuir o limite abaixo dos dispositivos ativos, ou esta licenca nao e do CRM.'},409);
+      if(!await store.setCRMDeviceLimit(id,body.maxDevices))return json({error:'Nao e possivel diminuir o limite abaixo dos dispositivos ativos, ou esta licenca nao permite mudar o limite.'},409);
       return json({updated:true,id,maxDevices:body.maxDevices});
     }
     const status=String(body.status||'').toUpperCase();
