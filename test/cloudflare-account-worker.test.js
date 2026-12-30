@@ -54,7 +54,7 @@ class MemoryStore {
   }
 
   async registerCRMInstallation(record,maxDevices){const devices=[...this.installations.values()].filter(i=>i.licenseId===record.licenseId);if(devices.length>=maxDevices&&!devices.some(i=>i.installationId===record.installationId))return false;const prior=this.installations.get(record.installationId);if(prior&&prior.licenseId!==record.licenseId)return false;this.installations.set(record.installationId,{...record});return true;}
-  async setCRMDeviceLimit(licenseId,maxDevices){const license=this.licenses.find(x=>x.id===licenseId&&x.product==='WPPPROSPECTOR');if(!license)return false;if([...this.installations.values()].filter(i=>i.licenseId===licenseId).length>maxDevices)return false;license.maxDevices=maxDevices;return true;}
+  async setCRMDeviceLimit(licenseId,maxDevices){const license=this.licenses.find(x=>x.id===licenseId&&['WPPPROSPECTOR','POSPDV'].includes(x.product));if(!license)return false;if([...this.installations.values()].filter(i=>i.licenseId===licenseId).length>maxDevices)return false;license.maxDevices=maxDevices;return true;}
   async removeInstallation(licenseId,installationId){const prior=this.installations.get(installationId);if(!prior||prior.licenseId!==licenseId)return false;this.installations.delete(installationId);return true;}
   async findLicenseById(id){const x=this.licenses.find(l=>l.id===id);return x?{...x}:null;}
   async rotateActivationTokenForLicense({licenseId,codeDigest,codeExpiresAt,createdAt}){
@@ -734,6 +734,31 @@ test('POSPDV has independent signed activation, delivery and single-use email re
   assert.equal((await verify()).status,200);assert.equal((await verify()).status,400);
 });
 
+test('POSPDV libera segundo computador só na licença escolhida e mantém 1 como padrão',async()=>{
+  const {handleRequest}=await loadWorker(),e=env();
+  const keys=await crypto.subtle.generateKey({name:'ECDSA',namedCurve:'P-256'},true,['sign','verify']);
+  e.NEXUS_LICENSE_SIGNING_JWK=await crypto.subtle.exportKey('jwk',keys.privateKey);
+  const installer='https://github.com/nutricionistaalmeidavh-spec/POSPDV/releases/download/v0.2.0/POSPDV-Setup-0.2.0.exe';
+  e.POSPDV_RELEASE_FETCH=async()=>Response.json({tag_name:'v0.2.0',draft:false,prerelease:false,assets:[{name:'POSPDV-Setup-0.2.0.exe',browser_download_url:installer}]});
+  e.MAIL_RELAY_FETCH=async()=>Response.json({accepted:true},{status:202});
+  const {cookie}=await login(handleRequest,e),headers=cookieHeaders(cookie),email='dois@example.com';
+  const admin=(path,method,body)=>handleRequest(request('/v1/admin/licenses'+path,{method,headers,...(body?{body:JSON.stringify(body)}:{})}),e);
+  const license=await (await admin('','POST',{email,product:'POSPDV'})).json();
+  const activate=(installationId,code)=>handleRequest(request('/v1/activation/verify',{method:'POST',body:JSON.stringify({email,installationId,product:'POSPDV',code})}),e);
+  const reissue=async()=>(await (await admin('/'+license.licenseId+'/activation-code','POST')).json()).code;
+  const active=async id=>(await (await handleRequest(request('/v1/license/status?product=POSPDV&installationId='+id),e)).json()).active;
+  assert.equal((await activate('pospdv-pc-0001',license.code)).status,200);
+  const second=await reissue();
+  assert.equal((await activate('pospdv-pc-0002',second)).status,409);
+  assert.equal((await admin('/'+license.licenseId,'PATCH',{maxDevices:2})).status,200);
+  assert.equal((await activate('pospdv-pc-0002',second)).status,200,'o código recusado pelo limite continua válido');
+  assert.equal(await active('pospdv-pc-0001'),true);
+  assert.equal(await active('pospdv-pc-0002'),true);
+  assert.equal((await activate('pospdv-pc-0003',await reissue())).status,409);
+  assert.equal((await admin('/'+license.licenseId,'PATCH',{maxDevices:1})).status,409);
+  const panel=await (await handleRequest(request('/admin',{headers}),e)).text();
+  assert.match(panel,/'POSPDV'\]\.includes\(license\.product\)\)\{const limit/);
+});
 test('POSPDV: resolve official latest release redirect when GitHub API is unavailable',async()=>{
   const {handleRequest}=await loadWorker(),e=env();
   const base='https://github.com/nutricionistaalmeidavh-spec/POSPDV/releases/';
