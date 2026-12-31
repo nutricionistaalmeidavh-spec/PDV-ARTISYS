@@ -78,7 +78,7 @@ const LICENSE_FILTERS=['all','active','waiting','ended'];
 /**
  * Consulta do painel ArtiSys, só leitura e com a mesma assinatura da liberação.
  * "action" impede que um pedido assinado para outra rota sirva aqui, e vice-versa.
- * Não devolve código de ativação, identificador de computador nem metadados.
+ * Não devolve código de ativação nem metadados. O identificador do computador vai junto porque é ele que o dono desvincula.
  */
 export async function handleAgentLicenses({request,env,json,store}){
   const jwk=env.AGENT_RELEASE_PUBLIC_JWK||AGENT_RELEASE_PUBLIC_JWK;
@@ -93,7 +93,9 @@ export async function handleAgentLicenses({request,env,json,store}){
   if(body?.action!=='licenses.list'||q.length>120||!/^[A-Z0-9_]{0,40}$/.test(product)||!LICENSE_FILTERS.includes(status)
     ||!Number.isInteger(limit)||limit<1||limit>50||!Number.isInteger(offset)||offset<0||offset>100000)return json({error:'invalid_query'},400);
   const db=await store();
-  return json(await db.listLicensesForPanel({q,product,status,limit,offset,now:new Date().toISOString()}));
+  const now=new Date().toISOString();
+  const [page,systems]=await Promise.all([db.listLicensesForPanel({q,product,status,limit,offset,now}),db.countLicensesByProduct(now)]);
+  return json({...page,systems});
 }
 
 export const AGENT_RESEND_PATH='/v1/agent/licenses/resend';
@@ -123,4 +125,46 @@ export async function handleAgentResend({request,env,json,store,products,reissue
   const delivery=await reissue({db,env,licenseId,email:license.email,product:license.product});
   if(!delivery)return json({error:'license_not_active'},409);
   return json({status:'reissued',licenseId,product:license.product,delivery:{status:delivery.status}});
+}
+
+export const AGENT_MANAGE_PATH='/v1/agent/licenses/manage';
+const LICENSE_ID=/^license-[a-f0-9-]{8,64}$/;
+
+/**
+ * As ações da tela da Central, pedidas pelo dono no painel do Mercado Livre depois de confirmar Face ID ou senha.
+ * Só traduz o pedido assinado para a mesma rota que a tela usa: nenhuma regra de licença mora aqui.
+ * Ao contrário da liberação do agente, devolve o código, porque o dono às vezes manda ele mesmo ao cliente.
+ */
+export async function handleAgentManage({request,env,json,products,run,deliver}){
+  const jwk=env.AGENT_RELEASE_PUBLIC_JWK||AGENT_RELEASE_PUBLIC_JWK;
+  if(!jwk)return json({error:'agent_release_disabled'},503);
+  if(request.method!=='POST')return json({error:'method_not_allowed'},405);
+  const raw=await request.text();
+  if(raw.length>4096)return json({error:'payload_too_large'},413);
+  const authorized=await validSignature(jwk,{raw,timestamp:String(request.headers.get('x-artisys-timestamp')||''),signature:String(request.headers.get('x-artisys-signature')||'')});
+  if(!authorized)return json({error:'unauthorized'},401);
+  let body;try{body=JSON.parse(raw)}catch{return json({error:'invalid_json'},400)}
+  const invalid=()=>json({error:'invalid_action'},400);
+  if(body?.action==='licenses.issue'){
+    const expiry=expiryFrom(body);
+    if(!products.includes(body.product)||expiry===undefined)return invalid();
+    const response=await run('POST','/v1/admin/licenses',{email:body.email,product:body.product,expiresAt:expiry?body.expiresOn:null,...(body.product==='WPPPROSPECTOR'?{maxDevices:body.maxDevices??3}:{})});
+    return withDelivery(response,json,data=>deliver({...data,createdAt:new Date().toISOString()}));
+  }
+  if(body?.action==='licenses.recovery')return run('POST','/v1/admin/recovery',{email:body.email,installationId:body.installationId});
+  const id=String(body?.licenseId||'');
+  if(!LICENSE_ID.test(id))return invalid();
+  const path='/v1/admin/licenses/'+id;
+  if(body.action==='licenses.code')return withDelivery(await run('POST',path+'/activation-code',{}),json,data=>deliver({...data,licenseId:id,createdAt:new Date().toISOString()}));
+  if(body.action==='licenses.status'&&['ACTIVE','SUSPENDED','CANCELLED'].includes(body.status))return run('PATCH',path,{status:body.status});
+  if(body.action==='licenses.limit'&&Number.isInteger(body.maxDevices))return run('PATCH',path,{maxDevices:body.maxDevices});
+  if(body.action==='licenses.device'&&typeof body.installationId==='string'&&body.installationId)return run('DELETE',path+'/installations/'+encodeURIComponent(body.installationId));
+  return invalid();
+}
+/** A tela antiga não manda e-mail de PDV, Oficina e CRM; pelo painel, todos saem com e-mail. */
+async function withDelivery(response,json,send){
+  if(!response.ok)return response;
+  const data=await response.json();
+  const delivery=data.delivery||await send(data).catch(()=>({status:'failed'}));
+  return json({...data,delivery:{status:delivery?.status||'failed'}},response.status);
 }

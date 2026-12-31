@@ -3,7 +3,7 @@ import {handleAnnouncements} from './announcements.mjs';
 import {passkeyRoute,passkeyConfig} from './admin-passkeys.mjs';
 import {passkeyAdminMarkup,passkeyLoginMarkup,passkeyScript} from './admin-passkey-ui.mjs';
 import {handleNexusTrial,signNexusEntitlement,logNexusLicenseEvent,nexusLicenseDashboard,nexusLicenseHistory,resendNexusWelcome} from './nexus-trial.mjs';
-import {handleAgentRelease,handleAgentLicenses,handleAgentResend,AGENT_RELEASE_PATH,AGENT_LICENSES_PATH,AGENT_RESEND_PATH} from './agent-releases.mjs';
+import {handleAgentRelease,handleAgentLicenses,handleAgentResend,handleAgentManage,AGENT_MANAGE_PATH,AGENT_RELEASE_PATH,AGENT_LICENSES_PATH,AGENT_RESEND_PATH} from './agent-releases.mjs';
 const ACTIVATION_TOKEN_TTL_MS=48*60*60*1000;
 const RECOVERY_TTL_MS=15*60*1000;
 const OFICINA_RECOVERY_TTL_MS=48*60*60*1000;
@@ -244,7 +244,7 @@ class D1AccountStore{
     const from=`FROM licenses l JOIN accounts a ON a.id=l.account_id${where.length?` WHERE ${where.join(' AND ')}`:''}`;
     const [count,page]=await Promise.all([
       this.db.prepare(`SELECT COUNT(*) AS total ${from}`).bind(...args).first(),
-      this.db.prepare(`SELECT l.id,a.email_normalized AS email,l.product,l.status,l.created_at,l.expires_at,
+      this.db.prepare(`SELECT l.id,a.email_normalized AS email,l.product,l.status,l.created_at,l.expires_at,l.max_devices,
         CASE WHEN json_valid(l.metadata_json) THEN json_extract(l.metadata_json,'$.kind') END AS kind,
         (SELECT COUNT(*) FROM installations i WHERE i.license_id=l.id) AS device_count,
         (SELECT MIN(activated_at) FROM installations i WHERE i.license_id=l.id) AS activated_at,
@@ -252,10 +252,18 @@ class D1AccountStore{
         (SELECT order_ref FROM agent_releases r WHERE r.license_id=l.id LIMIT 1) AS order_ref
         ${from} ORDER BY l.created_at DESC,l.id DESC LIMIT ? OFFSET ?`).bind(...args,limit,offset).all()
     ]);
+    const ids=(page.results||[]).map(row=>row.id),computers=new Map(ids.map(id=>[id,[]]));
+    if(ids.length)for(const row of (await this.db.prepare(`SELECT installation_id,license_id,activated_at,last_seen_at FROM installations WHERE license_id IN (${ids.map(()=>'?').join(',')}) ORDER BY activated_at`).bind(...ids).all()).results||[])
+      computers.get(row.license_id)?.push({id:row.installation_id,activatedAt:row.activated_at,lastSeenAt:row.last_seen_at});
     return {total:Number(count?.total||0),limit,offset,licenses:(page.results||[]).map(row=>({id:row.id,email:row.email,product:row.product,
       situation:row.status!=='ACTIVE'?row.status.toLowerCase():row.expires_at&&row.expires_at<=now?'expired':Number(row.device_count)?'active':'waiting',
       trial:row.kind==='TRIAL',createdAt:row.created_at,expiresAt:row.expires_at||null,devices:Number(row.device_count||0),
-      activatedAt:row.activated_at||null,lastSeenAt:row.last_seen_at||null,orderRef:row.order_ref||null}))};
+      activatedAt:row.activated_at||null,lastSeenAt:row.last_seen_at||null,orderRef:row.order_ref||null,
+      maxDevices:deviceLimit(row.product,row.max_devices),computers:computers.get(row.id)||[]}))};
+  }
+  async countLicensesByProduct(now){
+    const rows=(await this.db.prepare("SELECT product,COUNT(*) AS total,SUM(CASE WHEN status='ACTIVE' AND (expires_at IS NULL OR expires_at>?) THEN 1 ELSE 0 END) AS live FROM licenses GROUP BY product ORDER BY live DESC,total DESC,product").bind(now).all()).results||[];
+    return rows.map(row=>({product:row.product,total:Number(row.total),live:Number(row.live||0)}));
   }
   async setLicenseStatus(id,status){await this.db.prepare('UPDATE licenses SET status=? WHERE id=?').bind(status,id).run();}
   async convertNexusTrial(id,expiresAt){
@@ -435,6 +443,19 @@ async function reissueForAgent({db,env,licenseId,email,product}){
   const delivery=await deliverCommercialWelcome({email,licenseId,code,codeExpiresAt,issuedAt:createdAt,product},env);
   await logWelcome(db,{product,licenseId,email,accountId:rotated.accountId,delivery,createdAt});
   return delivery;
+}
+async function agentManage(request,env){
+  return handleAgentManage({request,env,json,products:AGENT_PRODUCTS,
+    run:(method,path,body)=>{
+      const url=new URL(path,'https://central.internal');
+      return adminRoute(new Request(url,{method,...(body?{headers:{'content-type':'application/json'},body:JSON.stringify(body)}:{})}),env,url,{trusted:true});
+    },
+    deliver:async({licenseId,code,codeExpiresAt,createdAt})=>{
+      const db=await readyStore(env),license=await db.findLicenseById(licenseId);
+      const delivery=await deliverCommercialWelcome({email:license.email,licenseId,code,codeExpiresAt,issuedAt:createdAt,product:license.product},env);
+      await logWelcome(db,{product:license.product,licenseId,email:license.email,accountId:license.accountId,delivery,createdAt});
+      return delivery;
+    }});
 }
 async function requestActivation(request,env){
   const body=await readBody(request);const email=normalizeEmail(body.email);const installationId=normalizeInstallationId(body.installationId);
@@ -821,7 +842,8 @@ ${passkeys?passkeyScript:''}
 </body>
 </html>`;}
 
-async function adminRoute(request,env,url){
+// trusted: só para pedidos já autenticados pela assinatura do painel (handleAgentManage).
+async function adminRoute(request,env,url,{trusted=false}={}){
   if(request.method==='POST'&&url.pathname==='/v1/admin/session')return createAdminSession(request,env);
   if(request.method==='DELETE'&&url.pathname==='/v1/admin/session')return revokeAdminSession(request,env);
   if(request.method==='GET'&&url.pathname==='/admin'){
@@ -835,7 +857,7 @@ async function adminRoute(request,env,url){
     readBody,newSession:()=>makeAdminSession(env)
   });
   if(!url.pathname.startsWith('/v1/admin/'))return null;
-  if(!(await adminSessionAuthorized(request,env)))return json({error:'Nao autorizado.'},401);
+  if(!trusted&&!(await adminSessionAuthorized(request,env)))return json({error:'Nao autorizado.'},401);
   const store=await readyStore(env);
   if(request.method==='GET'&&url.pathname==='/v1/admin/nexus/overview')return json({summary:await nexusLicenseDashboard(env)});
   const nexusEvents=url.pathname.match(/^\/v1\/admin\/nexus\/licenses\/([^/]+)\/events$/);
@@ -1159,6 +1181,7 @@ export async function handleRequest(request,env={}){
     const announcements=await handleAnnouncements(request,env,url,{adminAuthorized:()=>adminSessionAuthorized(request,env),readBody});if(announcements)return announcements;
     const adminResponse=await adminRoute(request,env,url);if(adminResponse)return adminResponse;
     const nexus=await handleNexusTrial(request,env,url,readyStore);if(nexus)return nexus;
+    if(url.pathname===AGENT_MANAGE_PATH)return await agentManage(request,env);
     if(url.pathname===AGENT_RESEND_PATH)return await handleAgentResend({request,env,json,store:()=>readyStore(env),products:AGENT_PRODUCTS,reissue:reissueForAgent});
     if(url.pathname===AGENT_LICENSES_PATH)return await handleAgentLicenses({request,env,json,store:()=>readyStore(env)});
     if(url.pathname===AGENT_RELEASE_PATH)return await handleAgentRelease({request,env,json,store:()=>readyStore(env),normalizeEmail,products:AGENT_PRODUCTS,issue:issueForAgent,reissue:reissueForAgent});
