@@ -40,7 +40,12 @@ function scenario(t,{mailUp=true}={}){
  };
  const licenses=()=>env.artisys.raw.prepare('SELECT product,status,expires_at,metadata_json FROM licenses').all();
  const activate=(product,code)=>handleRequest(new Request(CENTRAL+'/v1/activation/verify',{method:'POST',body:JSON.stringify({product,email:EMAIL,code,installationId:'pc-principal-01'})}),env);
- return {env,state,messages,call,licenses,activate};
+ const list=async(body={},{timestamp=String(Date.now()),tamper='',path='/v1/agent/licenses'}={})=>{
+  const raw=JSON.stringify({action:'licenses.list',...body}),signed=await crypto.subtle.sign({name:'ECDSA',hash:'SHA-256'},keys.privateKey,new TextEncoder().encode(timestamp+'.'+raw));
+  const response=await handleRequest(new Request(CENTRAL+path,{method:'POST',headers:{'x-artisys-timestamp':timestamp,'x-artisys-signature':Buffer.from(signed).toString('base64url')},body:raw+tamper}),env);
+  return {status:response.status,body:await response.json()};
+ };
+ return {env,state,messages,call,licenses,activate,list};
 }
 const order=(extra={})=>({orderRef:'ml-2000020132924052',product:'PDV',email:EMAIL,lifetime:true,...extra});
 const codeIn=message=>message.text.match(/Código de ativação: (\d{6})/)[1];
@@ -173,4 +178,39 @@ test('venda paga no site usa o número do pedido e segue a mesma regra de uma li
  assert.equal(s.licenses().length,1);
  for(const bad of ['web-1','web-0EB763E1-3671-4386-bc74-081160317d65','site-0eb763e1-3671-4386-bc74-081160317d65',orderRef+'0'])
   assert.equal((await s.call(order({orderRef:bad}))).status,400,bad);
+});
+
+test('painel lista as licenças com situação real, busca, filtro e páginas',async t=>{
+ const s=scenario(t);
+ await s.call(order());
+ const code=codeIn(s.messages[0]);
+ await s.call(order({orderRef:'ml-2000020132924053',product:'OFICINA',email:'outra@example.com'}));
+ let {status,body}=await s.list();
+ assert.equal(status,200);assert.equal(body.total,2);
+ assert.deepEqual(body.licenses.map(x=>x.situation),['waiting','waiting']);
+ assert.equal((await s.activate('PDV',code)).status,200);
+ ({body}=await s.list({status:'active'}));
+ assert.equal(body.total,1);
+ const [row]=body.licenses;
+ assert.equal(row.email,EMAIL);assert.equal(row.devices,1);assert.equal(row.orderRef,'ml-2000020132924052');assert.ok(row.activatedAt);
+ assert.deepEqual(Object.keys(row).sort(),['activatedAt','createdAt','devices','email','expiresAt','id','lastSeenAt','orderRef','product','situation','trial']);
+ assert.ok(!JSON.stringify(body).includes('pc-principal-01'));
+ assert.equal((await s.list({q:'OUTRA@'})).body.licenses[0].product,'OFICINA');
+ assert.equal((await s.list({q:'%'})).body.total,0,'curinga é tratado como texto');
+ const pages=[await s.list({limit:1}),await s.list({limit:1,offset:1})].map(x=>x.body.licenses[0].id);
+ assert.equal(new Set(pages).size,2);
+ s.env.artisys.raw.prepare("UPDATE licenses SET expires_at='2020-01-01T00:00:00.000Z' WHERE product='OFICINA'").run();
+ assert.deepEqual((await s.list({status:'ended'})).body.licenses.map(x=>x.situation),['expired']);
+ assert.equal((await s.list({status:'waiting'})).body.total,0);
+});
+test('consulta recusa assinatura inválida, vencida, de outra rota ou parâmetro fora do limite',async t=>{
+ const s=scenario(t);
+ assert.equal((await s.list({}, {tamper:' '})).status,401);
+ assert.equal((await s.list({}, {timestamp:String(Date.now()-6*60*1000)})).status,401);
+ assert.equal((await handleRequest(new Request(CENTRAL+'/v1/agent/licenses',{method:'POST',body:'{"action":"licenses.list"}'}),s.env)).status,401);
+ assert.equal((await handleRequest(new Request(CENTRAL+'/v1/agent/licenses'),s.env)).status,405);
+ assert.equal((await s.list({action:'outra'})).status,400);
+ assert.equal((await s.list({limit:500})).status,400);
+ assert.equal((await s.list({}, {path:'/v1/agent/releases'})).status,400,'pedido de consulta não libera licença');
+ assert.equal((await s.list()).body.total,0);
 });

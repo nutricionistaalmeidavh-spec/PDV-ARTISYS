@@ -71,3 +71,27 @@ export async function handleAgentRelease({request,env,json,store,normalizeEmail,
   await db.finishAgentRelease({orderRef,licenseId:issued.licenseId,expiresAt,deliveryStatus:issued.delivery.status,updatedAt:now});
   return json(publicResult({orderRef,licenseId:issued.licenseId,product,expiresAt,deliveryStatus:issued.delivery.status}),201);
 }
+
+export const AGENT_LICENSES_PATH='/v1/agent/licenses';
+const LICENSE_FILTERS=['all','active','waiting','ended'];
+
+/**
+ * Consulta do painel ArtiSys, só leitura e com a mesma assinatura da liberação.
+ * "action" impede que um pedido assinado para outra rota sirva aqui, e vice-versa.
+ * Não devolve código de ativação, identificador de computador nem metadados.
+ */
+export async function handleAgentLicenses({request,env,json,store}){
+  const jwk=env.AGENT_RELEASE_PUBLIC_JWK||AGENT_RELEASE_PUBLIC_JWK;
+  if(!jwk)return json({error:'agent_release_disabled'},503);
+  if(request.method!=='POST')return json({error:'method_not_allowed'},405);
+  const raw=await request.text();
+  if(raw.length>4096)return json({error:'payload_too_large'},413);
+  const authorized=await validSignature(jwk,{raw,timestamp:String(request.headers.get('x-artisys-timestamp')||''),signature:String(request.headers.get('x-artisys-signature')||'')});
+  if(!authorized)return json({error:'unauthorized'},401);
+  let body;try{body=JSON.parse(raw)}catch{return json({error:'invalid_json'},400)}
+  const q=String(body?.q||'').trim().toLowerCase(),product=String(body?.product||''),status=String(body?.status||'all'),limit=body?.limit??30,offset=body?.offset??0;
+  if(body?.action!=='licenses.list'||q.length>120||!/^[A-Z0-9_]{0,40}$/.test(product)||!LICENSE_FILTERS.includes(status)
+    ||!Number.isInteger(limit)||limit<1||limit>50||!Number.isInteger(offset)||offset<0||offset>100000)return json({error:'invalid_query'},400);
+  const db=await store();
+  return json(await db.listLicensesForPanel({q,product,status,limit,offset,now:new Date().toISOString()}));
+}

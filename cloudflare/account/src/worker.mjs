@@ -3,7 +3,7 @@ import {handleAnnouncements} from './announcements.mjs';
 import {passkeyRoute,passkeyConfig} from './admin-passkeys.mjs';
 import {passkeyAdminMarkup,passkeyLoginMarkup,passkeyScript} from './admin-passkey-ui.mjs';
 import {handleNexusTrial,signNexusEntitlement,logNexusLicenseEvent,nexusLicenseDashboard,nexusLicenseHistory,resendNexusWelcome} from './nexus-trial.mjs';
-import {handleAgentRelease,AGENT_RELEASE_PATH} from './agent-releases.mjs';
+import {handleAgentRelease,handleAgentLicenses,AGENT_RELEASE_PATH,AGENT_LICENSES_PATH} from './agent-releases.mjs';
 const ACTIVATION_TOKEN_TTL_MS=48*60*60*1000;
 const RECOVERY_TTL_MS=15*60*1000;
 const OFICINA_RECOVERY_TTL_MS=48*60*60*1000;
@@ -232,6 +232,30 @@ class D1AccountStore{
       mailStatus=new Map(receipts.map(x=>[x.license_id,x.welcome_status||'pending']));
     }catch{ /* older D1 before any Nexus registrations */ }
     return rows.map(row=>({...row,welcome_status:row.petshop_welcome_status||mailStatus.get(row.id)||null,kind:(()=>{try{return JSON.parse(row.metadata_json||'{}').kind||'COMMERCIAL'}catch{return 'COMMERCIAL'}})(),source:(()=>{try{const source=JSON.parse(row.metadata_json||'{}').source||'MANUAL';return source==='admin-panel'?'MANUAL':source}catch{return 'MANUAL'}})(),device_ids:row.device_ids?row.device_ids.split('|'):[]}));}
+  async listLicensesForPanel({q,product,status,limit,offset,now}){
+    const where=[],args=[];
+    if(q){where.push('instr(a.email_normalized,?)>0');args.push(q);}
+    if(product){where.push('l.product=?');args.push(product);}
+    const live="l.status='ACTIVE' AND (l.expires_at IS NULL OR l.expires_at>?)",used='EXISTS(SELECT 1 FROM installations i WHERE i.license_id=l.id)';
+    if(status==='active'){where.push(`${live} AND ${used}`);args.push(now);}
+    if(status==='waiting'){where.push(`${live} AND NOT ${used}`);args.push(now);}
+    if(status==='ended'){where.push(`NOT (${live})`);args.push(now);}
+    const from=`FROM licenses l JOIN accounts a ON a.id=l.account_id${where.length?` WHERE ${where.join(' AND ')}`:''}`;
+    const [count,page]=await Promise.all([
+      this.db.prepare(`SELECT COUNT(*) AS total ${from}`).bind(...args).first(),
+      this.db.prepare(`SELECT l.id,a.email_normalized AS email,l.product,l.status,l.created_at,l.expires_at,
+        CASE WHEN json_valid(l.metadata_json) THEN json_extract(l.metadata_json,'$.kind') END AS kind,
+        (SELECT COUNT(*) FROM installations i WHERE i.license_id=l.id) AS device_count,
+        (SELECT MIN(activated_at) FROM installations i WHERE i.license_id=l.id) AS activated_at,
+        (SELECT MAX(last_seen_at) FROM installations i WHERE i.license_id=l.id) AS last_seen_at,
+        (SELECT order_ref FROM agent_releases r WHERE r.license_id=l.id LIMIT 1) AS order_ref
+        ${from} ORDER BY l.created_at DESC,l.id DESC LIMIT ? OFFSET ?`).bind(...args,limit,offset).all()
+    ]);
+    return {total:Number(count?.total||0),limit,offset,licenses:(page.results||[]).map(row=>({id:row.id,email:row.email,product:row.product,
+      situation:row.status!=='ACTIVE'?row.status.toLowerCase():row.expires_at&&row.expires_at<=now?'expired':Number(row.device_count)?'active':'waiting',
+      trial:row.kind==='TRIAL',createdAt:row.created_at,expiresAt:row.expires_at||null,devices:Number(row.device_count||0),
+      activatedAt:row.activated_at||null,lastSeenAt:row.last_seen_at||null,orderRef:row.order_ref||null}))};
+  }
   async setLicenseStatus(id,status){await this.db.prepare('UPDATE licenses SET status=? WHERE id=?').bind(status,id).run();}
   async convertNexusTrial(id,expiresAt){
     const row=await this.db.prepare('SELECT product,metadata_json FROM licenses WHERE id=?').bind(id).first();
@@ -1134,6 +1158,7 @@ export async function handleRequest(request,env={}){
     const announcements=await handleAnnouncements(request,env,url,{adminAuthorized:()=>adminSessionAuthorized(request,env),readBody});if(announcements)return announcements;
     const adminResponse=await adminRoute(request,env,url);if(adminResponse)return adminResponse;
     const nexus=await handleNexusTrial(request,env,url,readyStore);if(nexus)return nexus;
+    if(url.pathname===AGENT_LICENSES_PATH)return await handleAgentLicenses({request,env,json,store:()=>readyStore(env)});
     if(url.pathname===AGENT_RELEASE_PATH)return await handleAgentRelease({request,env,json,store:()=>readyStore(env),normalizeEmail,products:AGENT_PRODUCTS,issue:issueForAgent,reissue:reissueForAgent});
     if((request.method==='GET'||request.method==='HEAD')&&Object.hasOwn(INSTALLER_ROUTES,url.pathname))return await installerRedirect(env,INSTALLER_ROUTES[url.pathname]);
     if(url.pathname==='/download/nutriway')return await nutriDownload(request,env);
