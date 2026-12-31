@@ -193,8 +193,10 @@ test('painel lista as licenças com situação real, busca, filtro e páginas',a
  assert.equal(body.total,1);
  const [row]=body.licenses;
  assert.equal(row.email,EMAIL);assert.equal(row.devices,1);assert.equal(row.orderRef,'ml-2000020132924052');assert.ok(row.activatedAt);
- assert.deepEqual(Object.keys(row).sort(),['activatedAt','createdAt','devices','email','expiresAt','id','lastSeenAt','orderRef','product','situation','trial']);
- assert.ok(!JSON.stringify(body).includes('pc-principal-01'));
+ assert.deepEqual(Object.keys(row).sort(),['activatedAt','computers','createdAt','devices','email','expiresAt','id','lastSeenAt','maxDevices','orderRef','product','situation','trial']);
+ assert.deepEqual(row.computers.map(x=>x.id),['pc-principal-01']);
+ assert.deepEqual(body.systems,[{product:'OFICINA',total:1,live:1},{product:'PDV',total:1,live:1}]);
+ assert.ok(!JSON.stringify(body).includes(code));
  assert.equal((await s.list({q:'OUTRA@'})).body.licenses[0].product,'OFICINA');
  assert.equal((await s.list({q:'%'})).body.total,0,'curinga é tratado como texto');
  const pages=[await s.list({limit:1}),await s.list({limit:1,offset:1})].map(x=>x.body.licenses[0].id);
@@ -240,4 +242,42 @@ test('reenvio troca o código e só manda para o e-mail da própria licença',as
  assert.equal((await resend({action:'licenses.list'})).status,400,'assinatura de consulta não reenvia');
  assert.equal((await handleRequest(new Request(CENTRAL+path,{method:'POST',body:'{}'}),s.env)).status,401);
  assert.equal(s.messages.length,2);
+});
+
+test('painel faz o que a tela da Central faz, com e-mail também para PDV',async t=>{
+ const s=scenario(t),path='/v1/agent/licenses/manage';
+ const manage=(action,extra={})=>s.list({action:'licenses.'+action,...extra},{path});
+ const issued=await manage('issue',{product:'PDV',email:EMAIL,lifetime:true});
+ assert.equal(issued.status,201);assert.equal(issued.body.delivery.status,'sent');
+ assert.equal(s.messages[0].to,EMAIL);assert.equal(codeIn(s.messages[0]),issued.body.code);
+ assert.equal((await manage('issue',{product:'PDV',email:EMAIL,lifetime:true})).status,409);
+ assert.equal((await manage('issue',{product:'PDV',email:'b@example.com'})).status,400,'sem validade escolhida não vira vitalícia');
+ assert.equal((await manage('issue',{product:'PDV_NEXUS_2',email:'b@example.com',lifetime:true})).status,400);
+ assert.equal((await s.activate('PDV',issued.body.code)).status,200);
+ const licenseId=issued.body.licenseId;
+ const again=await manage('code',{licenseId});
+ assert.equal(again.body.delivery.status,'sent');assert.equal(codeIn(s.messages.at(-1)),again.body.code);
+ assert.match((await manage('recovery',{email:EMAIL,installationId:'pc-principal-01'})).body.code,/^\d{6}$/);
+ for(const status of ['SUSPENDED','ACTIVE','CANCELLED']){assert.equal((await manage('status',{licenseId,status})).status,200);assert.equal(s.licenses()[0].status,status);}
+ assert.equal((await manage('status',{licenseId,status:'APAGAR'})).status,400);
+ assert.equal((await manage('status',{licenseId:"x/../../session",status:'ACTIVE'})).status,400);
+
+ const pos=await manage('issue',{product:'WPPPROSPECTOR',email:EMAIL,expiresOn:'2099-01-31',maxDevices:2});
+ assert.equal(pos.status,201);assert.equal(pos.body.expiresAt,'2099-01-31T23:59:59.999Z');
+ assert.equal((await handleRequest(new Request(CENTRAL+'/v1/activation/verify',{method:'POST',body:JSON.stringify({product:'WPPPROSPECTOR',email:EMAIL,code:pos.body.code,installationId:'pc-crm-0001'})}),s.env)).status,200);
+ assert.equal((await manage('limit',{licenseId:pos.body.licenseId,maxDevices:5})).status,200);
+ let row=(await s.list({product:'WPPPROSPECTOR'})).body.licenses[0];
+ assert.equal(row.maxDevices,5);
+ assert.equal((await manage('device',{licenseId:pos.body.licenseId,installationId:row.computers[0].id})).status,200);
+ row=(await s.list({product:'WPPPROSPECTOR'})).body.licenses[0];
+ assert.equal(row.computers.length,0);
+});
+test('gestão pelo painel exige assinatura, e a tela da Central continua exigindo login',async t=>{
+ const s=scenario(t),path='/v1/agent/licenses/manage',body=JSON.stringify({action:'licenses.issue',product:'PDV',email:EMAIL,lifetime:true});
+ assert.equal((await handleRequest(new Request(CENTRAL+path,{method:'POST',body}),s.env)).status,401);
+ assert.equal((await s.list({action:'licenses.issue',product:'PDV',email:EMAIL,lifetime:true},{path,tamper:' '})).status,401);
+ for(const [method,route] of [['GET','/v1/admin/licenses'],['POST','/v1/admin/licenses'],['POST','/v1/admin/recovery']])
+  assert.equal((await handleRequest(new Request(CENTRAL+route,{method,...(method==='POST'?{body}:{})}),s.env)).status,401,route);
+ assert.equal((await s.list({},{path})).status,400,'assinatura de consulta não administra');
+ assert.equal((await s.list()).body.total,0);
 });
