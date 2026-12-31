@@ -95,3 +95,32 @@ export async function handleAgentLicenses({request,env,json,store}){
   const db=await store();
   return json(await db.listLicensesForPanel({q,product,status,limit,offset,now:new Date().toISOString()}));
 }
+
+export const AGENT_RESEND_PATH='/v1/agent/licenses/resend';
+const RESEND_COOLDOWN_MS=60*1000;
+
+/**
+ * Reenvio pedido pelo dono no painel. O destino é sempre o e-mail já gravado na licença:
+ * quem pede informa só o identificador e não consegue mandar o código para outro endereço.
+ */
+export async function handleAgentResend({request,env,json,store,products,reissue}){
+  const jwk=env.AGENT_RELEASE_PUBLIC_JWK||AGENT_RELEASE_PUBLIC_JWK;
+  if(!jwk)return json({error:'agent_release_disabled'},503);
+  if(request.method!=='POST')return json({error:'method_not_allowed'},405);
+  const raw=await request.text();
+  if(raw.length>4096)return json({error:'payload_too_large'},413);
+  const authorized=await validSignature(jwk,{raw,timestamp:String(request.headers.get('x-artisys-timestamp')||''),signature:String(request.headers.get('x-artisys-signature')||'')});
+  if(!authorized)return json({error:'unauthorized'},401);
+  let body;try{body=JSON.parse(raw)}catch{return json({error:'invalid_json'},400)}
+  const licenseId=String(body?.licenseId||'');
+  if(body?.action!=='licenses.resend'||!/^license-[a-f0-9-]{8,64}$/.test(licenseId))return json({error:'invalid_resend'},400);
+  const db=await store(),license=await db.findLicenseById(licenseId),now=Date.now();
+  if(!license)return json({error:'license_not_found'},404);
+  if(license.status!=='ACTIVE'||(license.expiresAt&&Date.parse(license.expiresAt)<=now))return json({error:'license_not_active'},409);
+  if(!products.includes(license.product))return json({error:'product_not_supported'},409);
+  const last=Date.parse(await db.lastActivationCodeAt(licenseId)||'');
+  if(now-last<RESEND_COOLDOWN_MS)return json({error:'resend_too_soon'},429);
+  const delivery=await reissue({db,env,licenseId,email:license.email,product:license.product});
+  if(!delivery)return json({error:'license_not_active'},409);
+  return json({status:'reissued',licenseId,product:license.product,delivery:{status:delivery.status}});
+}

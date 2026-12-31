@@ -3,7 +3,7 @@ import {handleAnnouncements} from './announcements.mjs';
 import {passkeyRoute,passkeyConfig} from './admin-passkeys.mjs';
 import {passkeyAdminMarkup,passkeyLoginMarkup,passkeyScript} from './admin-passkey-ui.mjs';
 import {handleNexusTrial,signNexusEntitlement,logNexusLicenseEvent,nexusLicenseDashboard,nexusLicenseHistory,resendNexusWelcome} from './nexus-trial.mjs';
-import {handleAgentRelease,handleAgentLicenses,AGENT_RELEASE_PATH,AGENT_LICENSES_PATH} from './agent-releases.mjs';
+import {handleAgentRelease,handleAgentLicenses,handleAgentResend,AGENT_RELEASE_PATH,AGENT_LICENSES_PATH,AGENT_RESEND_PATH} from './agent-releases.mjs';
 const ACTIVATION_TOKEN_TTL_MS=48*60*60*1000;
 const RECOVERY_TTL_MS=15*60*1000;
 const OFICINA_RECOVERY_TTL_MS=48*60*60*1000;
@@ -232,6 +232,7 @@ class D1AccountStore{
       mailStatus=new Map(receipts.map(x=>[x.license_id,x.welcome_status||'pending']));
     }catch{ /* older D1 before any Nexus registrations */ }
     return rows.map(row=>({...row,welcome_status:row.petshop_welcome_status||mailStatus.get(row.id)||null,kind:(()=>{try{return JSON.parse(row.metadata_json||'{}').kind||'COMMERCIAL'}catch{return 'COMMERCIAL'}})(),source:(()=>{try{const source=JSON.parse(row.metadata_json||'{}').source||'MANUAL';return source==='admin-panel'?'MANUAL':source}catch{return 'MANUAL'}})(),device_ids:row.device_ids?row.device_ids.split('|'):[]}));}
+  async lastActivationCodeAt(licenseId){return (await this.db.prepare('SELECT MAX(created_at) AS at FROM activation_tokens WHERE license_id=?').bind(licenseId).first())?.at||null;}
   async listLicensesForPanel({q,product,status,limit,offset,now}){
     const where=[],args=[];
     if(q){where.push('instr(a.email_normalized,?)>0');args.push(q);}
@@ -1158,6 +1159,7 @@ export async function handleRequest(request,env={}){
     const announcements=await handleAnnouncements(request,env,url,{adminAuthorized:()=>adminSessionAuthorized(request,env),readBody});if(announcements)return announcements;
     const adminResponse=await adminRoute(request,env,url);if(adminResponse)return adminResponse;
     const nexus=await handleNexusTrial(request,env,url,readyStore);if(nexus)return nexus;
+    if(url.pathname===AGENT_RESEND_PATH)return await handleAgentResend({request,env,json,store:()=>readyStore(env),products:AGENT_PRODUCTS,reissue:reissueForAgent});
     if(url.pathname===AGENT_LICENSES_PATH)return await handleAgentLicenses({request,env,json,store:()=>readyStore(env)});
     if(url.pathname===AGENT_RELEASE_PATH)return await handleAgentRelease({request,env,json,store:()=>readyStore(env),normalizeEmail,products:AGENT_PRODUCTS,issue:issueForAgent,reissue:reissueForAgent});
     if((request.method==='GET'||request.method==='HEAD')&&Object.hasOwn(INSTALLER_ROUTES,url.pathname))return await installerRedirect(env,INSTALLER_ROUTES[url.pathname]);

@@ -214,3 +214,30 @@ test('consulta recusa assinatura inválida, vencida, de outra rota ou parâmetro
  assert.equal((await s.list({}, {path:'/v1/agent/releases'})).status,400,'pedido de consulta não libera licença');
  assert.equal((await s.list()).body.total,0);
 });
+
+test('reenvio troca o código e só manda para o e-mail da própria licença',async t=>{
+ const s=scenario(t);
+ await s.call(order());
+ const path='/v1/agent/licenses/resend',old=codeIn(s.messages[0]);
+ const licenseId=s.env.artisys.raw.prepare('SELECT id FROM licenses').get().id;
+ const resend=extra=>s.list({action:'licenses.resend',licenseId,...extra},{path});
+ assert.equal((await resend()).status,429,'acabou de sair um código');
+ const age=()=>s.env.artisys.raw.prepare("UPDATE activation_tokens SET created_at='2026-01-01T00:00:00.000Z'").run();
+ age();
+ const result=await resend({email:'invasor@example.com'});
+ assert.deepEqual(result.body,{status:'reissued',licenseId,product:'PDV',delivery:{status:'sent'}});
+ assert.equal(s.messages.length,2);assert.equal(s.messages[1].to,EMAIL);
+ const fresh=codeIn(s.messages[1]);
+ assert.ok(!JSON.stringify(result.body).includes(fresh));
+ if(old!==fresh)assert.equal((await s.activate('PDV',old)).status,400);
+ assert.equal((await s.activate('PDV',fresh)).status,200);
+ assert.equal(s.licenses().length,1,'reenviar não cria outra licença');
+ age();
+ s.env.artisys.raw.prepare("UPDATE licenses SET status='SUSPENDED'").run();
+ assert.equal((await resend()).status,409);
+ assert.equal((await resend({licenseId:'license-00000000'})).status,404);
+ assert.equal((await resend({licenseId:"x' OR 1=1"})).status,400);
+ assert.equal((await resend({action:'licenses.list'})).status,400,'assinatura de consulta não reenvia');
+ assert.equal((await handleRequest(new Request(CENTRAL+path,{method:'POST',body:'{}'}),s.env)).status,401);
+ assert.equal(s.messages.length,2);
+});
